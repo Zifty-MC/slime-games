@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clicker Game</title>
+  <style>
+    body {
+      max-width: 520px;
+      margin: 60px auto;
+      padding: 0 20px;
+      color: #233047;
+      background: #f2f6ff;
+      font-family: system-ui, sans-serif;
+      text-align: center;
+    }
+
+    .game {
+      padding: 32px 20px;
+      background: white;
+      border-radius: 16px;
+      box-shadow: 0 8px 24px #2330471a;
+    }
+
+    #score {
+      margin: 24px 0;
+      font-size: 2rem;
+      font-weight: bold;
+    }
+
+    button {
+      padding: 12px 20px;
+      border: 0;
+      border-radius: 10px;
+      color: white;
+      background: #365ee8;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    button:hover:not(:disabled) {
+      background: #2448c6;
+    }
+
+    button:disabled {
+      background: #9aa6c4;
+      cursor: not-allowed;
+    }
+
+    #click-button {
+      min-width: 180px;
+      min-height: 64px;
+      font-size: 1.25rem;
+    }
+
+    #upgrade-button {
+      margin-top: 20px;
+    }
+
+    .slime-collection {
+      margin: 28px 0;
+      padding-top: 20px;
+      border-top: 1px solid #dce3f2;
+    }
+
+    .slime-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      text-align: left;
+    }
+
+    .slime-card {
+      padding: 16px;
+      border: 2px solid transparent;
+      border-radius: 12px;
+      background: #f2f6ff;
+    }
+
+    .slime-card.active {
+      border-color: #365ee8;
+    }
+
+    .slime-card h3 {
+      margin: 0 0 6px;
+    }
+
+    .slime-card p {
+      min-height: 48px;
+      margin: 6px 0 12px;
+      font-size: 0.9rem;
+    }
+
+    .slime-card button {
+      width: 100%;
+      padding: 8px;
+      font-size: 0.9rem;
+    }
+
+    .slime-card[data-slime-card="sparkles"] {
+      background: #fff3fa;
+    }
+
+    .slime-card[data-slime-card="zoom"] {
+      background: #eafaf4;
+    }
+
+    .slime-card[data-slime-card="mega"] {
+      background: #fff6e8;
+    }
+
+    .slime-card[data-slime-card="vscode"] {
+      background: #f0edff;
+    }
+
+    .slime-avatar {
+      display: block;
+      width: 80px;
+      height: 72px;
+      margin: 0 auto 8px;
+    }
+  </style>
+</head>
+<body>
+  <p><a href="learn-to-code.html">New to coding? Try the interactive lessons</a></p>
+  <p><a href="slime-battle.html">Try the multiplayer slime battle</a></p>
+  <main class="game">
+    <h1>Clicker Game</h1>
+    <p>Click the button to earn points. Buy an upgrade to earn more per click!</p>
+    <p id="score" aria-live="polite">Points: 0</p>
+    <section class="slime-collection" aria-labelledby="slime-heading">
+      <h2 id="slime-heading">Your Slime Collection</h2>
+      <p id="active-slime" aria-live="polite">Active slime: Pickle Puddle</p>
+      <p id="slime-message">Unlock slimes with points, then choose one to use its power!</p>
+      <div class="slime-list">
+        <article class="slime-card active" data-slime-card="pickle">
+          <h3>🥒 Pickle Puddle</h3>
+          <p>Your first slime. A dependable little blob!</p>
+          <button type="button" data-slime-button="pickle">Using this slime</button>
+        </article>
+        <article class="slime-card" data-slime-card="sparkles">
+          <h3>✨ Sir Sparkles</h3>
+          <p>Power: adds 2 bonus points to every click.</p>
+          <button type="button" data-slime-button="sparkles">Unlock (25 points)</button>
+        </article>
+        <article class="slime-card" data-slime-card="zoom">
+          <h3>🐌 Zoom Gloop</h3>
+          <p>Power: gives you 1 point every 5 seconds.</p>
+          <button type="button" data-slime-button="zoom">Unlock (50 points)</button>
+        </article>
+        <article class="slime-card" data-slime-card="mega">
+          <h3>🍡 Mega Mallow</h3>
+          <p>Power: doubles the points you earn per click.</p>
+          <button type="button" data-slime-button="mega">Unlock (100 points)</button>
+        </article>
+        <article class="slime-card" data-slime-card="vscode">
+          <svg class="slime-avatar" viewBox="0 0 100 90" role="img" aria-label="Blue and purple coding slime">
+            <defs>
+              <linearGradient id="code-slime-colors" x1="0" x2="1" y1="0" y2="1">
+                <stop offset="0" stop-color="#36a9ff"></stop>
+                <stop offset="1" stop-color="#9b5cff"></stop>
+              </linearGradient>
+            </defs>
+            <path d="M50 8 C72 8 88 25 86 48 C84 68 70 82 50 82 C30 82 16 68 14 48 C12 25 28 8 50 8Z" fill="url(#code-slime-colors)"></path>
+            <circle cx="39" cy="43" r="4" fill="#17243a"></circle>
+            <circle cx="61" cy="43" r="4" fill="#17243a"></circle>
+            <path d="M42 56 Q50 63 58 56" fill="none" stroke="#17243a" stroke-linecap="round" stroke-width="3"></path>
+            <text x="50" y="76" fill="white" font-family="monospace" font-size="12" font-weight="bold" text-anchor="middle">&lt;/&gt;</text>
+          </svg>
+          <h3>VS Codey</h3>
+          <p>Power: adds 5 bonus points to every click.</p>
+          <button type="button" data-slime-button="vscode">Unlock (75 points)</button>
+        </article>
+      </div>
+    </section>
+    <button id="click-button">Click me!</button>
+    <p id="power">Points per click: 1</p>
+    <button id="upgrade-button" disabled>Upgrade (10 points)</button>
+    <p id="message" aria-live="polite">You need 10 points to buy an upgrade.</p>
+  </main>
+
+  <script>
+    let points = 0;
+    let pointsPerClick = 1;
+    let upgradeCost = 10;
+    let activeSlimeId = "pickle";
+    const ownedSlimes = new Set(["pickle"]);
+    const slimes = {
+      pickle: { name: "Pickle Puddle", bonus: 0, multiplier: 1, passive: 0 },
+      sparkles: { name: "Sir Sparkles", bonus: 2, multiplier: 1, passive: 0, cost: 25 },
+      zoom: { name: "Zoom Gloop", bonus: 0, multiplier: 1, passive: 1, cost: 50 },
+      mega: { name: "Mega Mallow", bonus: 0, multiplier: 2, passive: 0, cost: 100 },
+      vscode: { name: "VS Codey", bonus: 5, multiplier: 1, passive: 0, cost: 75 },
+    };
+
+    const scoreDisplay = document.querySelector("#score");
+    const clickButton = document.querySelector("#click-button");
+    const powerDisplay = document.querySelector("#power");
+    const upgradeButton = document.querySelector("#upgrade-button");
+    const message = document.querySelector("#message");
+    const activeSlimeDisplay = document.querySelector("#active-slime");
+    const slimeMessage = document.querySelector("#slime-message");
+    const slimeButtons = document.querySelectorAll("[data-slime-button]");
+
+    function getClickReward() {
+      const activeSlime = slimes[activeSlimeId];
+      return pointsPerClick * activeSlime.multiplier + activeSlime.bonus;
+    }
+
+    function updateGame() {
+      const activeSlime = slimes[activeSlimeId];
+      scoreDisplay.textContent = "Points: " + points;
+      powerDisplay.textContent = "Points per click: " + getClickReward();
+      upgradeButton.textContent = "Upgrade (" + upgradeCost + " points)";
+      upgradeButton.disabled = points < upgradeCost;
+      activeSlimeDisplay.textContent = "Active slime: " + activeSlime.name;
+
+      slimeButtons.forEach(function (button) {
+        const slimeId = button.dataset.slimeButton;
+        const slime = slimes[slimeId];
+        const card = document.querySelector('[data-slime-card="' + slimeId + '"]');
+        const isOwned = ownedSlimes.has(slimeId);
+
+        card.classList.toggle("active", activeSlimeId === slimeId);
+        if (activeSlimeId === slimeId) {
+          button.textContent = "Using this slime";
+        } else if (isOwned) {
+          button.textContent = "Choose this slime";
+        } else {
+          button.textContent = "Unlock (" + slime.cost + " points)";
+        }
+        button.disabled = !isOwned && points < slime.cost;
+      });
+    }
+
+    clickButton.addEventListener("click", function () {
+      points += getClickReward();
+      message.textContent = "Nice! Keep clicking to earn more points.";
+      updateGame();
+    });
+
+    slimeButtons.forEach(function (button) {
+      button.addEventListener("click", function () {
+        const slimeId = button.dataset.slimeButton;
+        const slime = slimes[slimeId];
+
+        if (!ownedSlimes.has(slimeId)) {
+          if (points < slime.cost) {
+            return;
+          }
+          points -= slime.cost;
+          ownedSlimes.add(slimeId);
+          slimeMessage.textContent = "You unlocked " + slime.name + "!";
+        } else {
+          slimeMessage.textContent = "You chose " + slime.name + "!";
+        }
+
+        activeSlimeId = slimeId;
+        updateGame();
+      });
+    });
+
+    upgradeButton.addEventListener("click", function () {
+      if (points >= upgradeCost) {
+        points -= upgradeCost;
+        pointsPerClick += 1;
+        upgradeCost *= 2;
+        message.textContent = "Upgrade bought! Each click is now worth more.";
+        updateGame();
+      }
+    });
+
+    window.setInterval(function () {
+      const activeSlime = slimes[activeSlimeId];
+      if (activeSlime.passive > 0) {
+        points += activeSlime.passive;
+        slimeMessage.textContent = activeSlime.name + " found you a point!";
+        updateGame();
+      }
+    }, 5000);
+
+    updateGame();
+  </script>
+</body>
+</html>

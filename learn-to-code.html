@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tiny Code Lab</title>
+  <style>
+    body {
+      max-width: 760px;
+      margin: 40px auto;
+      padding: 0 18px;
+      color: #233047;
+      background: #f2f6ff;
+      font-family: system-ui, sans-serif;
+      line-height: 1.6;
+    }
+
+    header {
+      margin-bottom: 24px;
+      text-align: center;
+    }
+
+    header a {
+      color: #365ee8;
+    }
+
+    .lesson {
+      margin: 18px 0;
+      padding: 24px;
+      background: white;
+      border-radius: 14px;
+      box-shadow: 0 6px 20px #23304714;
+    }
+
+    .number {
+      color: #365ee8;
+      font-weight: bold;
+    }
+
+    pre {
+      overflow-x: auto;
+      padding: 16px;
+      color: #edf2ff;
+      background: #233047;
+      border-radius: 10px;
+    }
+
+    code {
+      font-family: Consolas, monospace;
+    }
+
+    button {
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 8px;
+      color: white;
+      background: #365ee8;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: #2448c6;
+    }
+
+    input {
+      width: 100px;
+      padding: 8px;
+      margin-right: 8px;
+      font: inherit;
+    }
+
+    .demo-output {
+      min-height: 1.6em;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Tiny Code Lab</h1>
+    <p>Learn a few coding basics by trying them out. Read the code, press the buttons, and see what changes.</p>
+    <a href="index.html">Back to your clicker game</a>
+  </header>
+
+  <main>
+    <section class="lesson">
+      <p class="number">Lesson 1: Variables</p>
+      <h2>Store a value</h2>
+      <p>A variable is a named place to store information. Here, <code>points</code> remembers a number.</p>
+      <pre><code>let points = 0;
+points = points + 1;</code></pre>
+      <p>Press the button to add one. The number on the page is the value stored in the variable.</p>
+      <button id="add-point-button">Add 1 point</button>
+      <p class="demo-output" id="points-output" aria-live="polite">Points: 0</p>
+    </section>
+
+    <section class="lesson">
+      <p class="number">Lesson 2: Events</p>
+      <h2>Make something happen</h2>
+      <p>An event tells the browser to run code when something happens. This code waits for a button click:</p>
+      <pre><code>button.addEventListener("click", function () {
+  message.textContent = "You clicked!";
+});</code></pre>
+      <button id="event-button">Try clicking me</button>
+      <p class="demo-output" id="event-output" aria-live="polite">Nothing clicked yet.</p>
+    </section>
+
+    <section class="lesson">
+      <p class="number">Lesson 3: Decisions</p>
+      <h2>Let code choose</h2>
+      <p>An <code>if</code> statement checks a condition. If the score is 10 or more, it shows one message; otherwise, it shows another.</p>
+      <pre><code>if (score >= 10) {
+  message = "You reached 10!";
+} else {
+  message = "Keep going!";
+}</code></pre>
+      <label for="score-input">Try a score:</label>
+      <input id="score-input" type="number" value="0">
+      <button id="check-score-button">Check score</button>
+      <p class="demo-output" id="score-output" aria-live="polite">Enter a score and check it.</p>
+    </section>
+
+    <section class="lesson">
+      <p class="number">Your turn</p>
+      <h2>Make the code your own</h2>
+      <p>Open <code>learn-to-code.html</code> in your editor. Find <code>points = points + 1</code> and change <code>1</code> to <code>5</code>. Save, refresh this page, and test the button again.</p>
+      <p>That’s programming: change an instruction, run it, and observe what happens.</p>
+    </section>
+  </main>
+
+  <script>
+    let points = 0;
+    const addPointButton = document.querySelector("#add-point-button");
+    const pointsOutput = document.querySelector("#points-output");
+    const eventButton = document.querySelector("#event-button");
+    const eventOutput = document.querySelector("#event-output");
+    const scoreInput = document.querySelector("#score-input");
+    const checkScoreButton = document.querySelector("#check-score-button");
+    const scoreOutput = document.querySelector("#score-output");
+
+    addPointButton.addEventListener("click", function () {
+      points = points + 1;
+      pointsOutput.textContent = "Points: " + points;
+    });
+
+    eventButton.addEventListener("click", function () {
+      eventOutput.textContent = "You clicked the button! The click event ran the code.";
+    });
+
+    checkScoreButton.addEventListener("click", function () {
+      if (scoreInput.value === "") {
+        scoreOutput.textContent = "Type a score first.";
+        return;
+      }
+
+      const score = Number(scoreInput.value);
+      if (score >= 10) {
+        scoreOutput.textContent = "You reached 10!";
+      } else {
+        scoreOutput.textContent = "Keep going!";
+      }
+    });
+  </script>
+</body>
+</html>
