@@ -1,1 +1,2 @@
 aiohttp>=3.9,<4
+better-profanity>=0.7,<1
