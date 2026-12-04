@@ -18,6 +18,8 @@ SPAWNS = [
     (500, 250), (700, 250), (300, 400), (500, 400),
 ]
 MAX_PLAYERS = len(SPAWNS)
+HEAL_LIMIT = 3
+EFFECT_DURATION = 0.6
 SLIMES = {
     "bubble": {"name": "Bubblegum", "color": "#e879d8", "specials": ["Shield", "Splash"]},
     "ember": {"name": "Ember", "color": "#f07842", "specials": ["Hot Shot", "Fire Ring"]},
@@ -51,11 +53,14 @@ def new_player(player_id, name, slime_id, spawn):
         "slow_until": 0,
         "attack_ready": 0,
         "special_ready": [0, 0],
+        "heals_used": 0,
+        "effect": None,
         "ws": None,
     }
 
 
-def player_view(player):
+def player_view(player, now):
+    effect = player["effect"]
     return {
         "id": player["id"],
         "name": player["name"],
@@ -63,22 +68,32 @@ def player_view(player):
         "x": round(player["x"], 1),
         "y": round(player["y"], 1),
         "hp": player["hp"],
-        "shielded": player["shield_until"] > time.monotonic(),
+        "shielded": player["shield_until"] > now,
         "shield_x": player["shield_x"],
         "shield_y": player["shield_y"],
-        "slashing": player["slash_until"] > time.monotonic(),
+        "slashing": player["slash_until"] > now,
         "slash_x": player["slash_x"],
         "slash_y": player["slash_y"],
+        "attackCooldown": max(0, player["attack_ready"] - now),
+        "specialCooldowns": [max(0, ready - now) for ready in player["special_ready"]],
+        "healsLeft": HEAL_LIMIT - player["heals_used"],
+        "effect": {
+            "kind": effect["kind"],
+            "x": effect["x"],
+            "y": effect["y"],
+            "progress": 1 - (effect["until"] - now) / EFFECT_DURATION,
+        } if effect and effect["until"] > now else None,
     }
 
 
 def room_state(room):
+    now = time.monotonic()
     return {
         "type": "state",
         "phase": room["phase"],
         "winner": room["winner"],
         "maxPlayers": MAX_PLAYERS,
-        "players": [player_view(player) for player in room["players"].values()],
+        "players": [player_view(player, now) for player in room["players"].values()],
         "projectiles": [
             {
                 "x": round(ball["x"], 1),
@@ -167,10 +182,13 @@ def use_special(room, player, slot, now):
         return
 
     slime_id = player["slime"]
+    if slime_id == "frost" and slot == 2 and player["heals_used"] >= HEAL_LIMIT:
+        return
     cooldown = 8
     if slime_id == "bubble" and slot == 1:
         player["shield_until"] = now + 3
     elif slime_id == "bubble" and slot == 2:
+        player["effect"] = {"kind": "splash", "x": player["x"], "y": player["y"], "until": now + EFFECT_DURATION}
         for target in room["players"].values():
             distance = math.hypot(target["x"] - player["x"], target["y"] - player["y"])
             if target["id"] != player["id"] and distance <= 105:
@@ -188,6 +206,7 @@ def use_special(room, player, slot, now):
             "slow": 0,
         })
     elif slime_id == "ember" and slot == 2:
+        player["effect"] = {"kind": "fire", "x": player["x"], "y": player["y"], "until": now + EFFECT_DURATION}
         for target in room["players"].values():
             distance = math.hypot(target["x"] - player["x"], target["y"] - player["y"])
             if target["id"] != player["id"] and distance <= 115:
@@ -206,6 +225,7 @@ def use_special(room, player, slot, now):
         })
     elif slime_id == "frost" and slot == 2:
         player["hp"] = min(100, player["hp"] + 20)
+        player["heals_used"] += 1
         cooldown = 12
     elif slime_id == "knight" and slot == 1:
         room["projectiles"].append({

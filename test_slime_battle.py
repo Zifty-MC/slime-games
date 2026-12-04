@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from unittest.mock import patch
 
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -62,6 +63,52 @@ class KnightSlimeTests(unittest.TestCase):
         self.assertEqual(self.front["hp"], 100)
 
 
+class SpecialMoveTests(unittest.TestCase):
+    def setUp(self):
+        self.frost = new_player("frost", "Frost", "frost", (100, 100))
+        self.target = new_player("target", "Target", "bubble", (150, 100))
+        self.room = {
+            "phase": "playing",
+            "players": {"frost": self.frost, "target": self.target},
+            "projectiles": [],
+            "winner": None,
+        }
+
+    def test_healing_is_limited_to_three_uses_and_respects_cooldown(self):
+        self.frost["hp"] = 20
+        use_special(self.room, self.frost, 2, 100)
+        use_special(self.room, self.frost, 2, 101)
+        self.assertEqual(self.frost["hp"], 40)
+        self.assertEqual(self.frost["heals_used"], 1)
+        use_special(self.room, self.frost, 2, 112)
+        use_special(self.room, self.frost, 2, 124)
+        self.assertEqual(self.frost["hp"], 80)
+        use_special(self.room, self.frost, 2, 136)
+        self.assertEqual(self.frost["hp"], 80)
+        self.assertEqual(self.frost["heals_used"], 3)
+        with patch("slime_battle_server.time.monotonic", return_value=136):
+            view = room_state(self.room)["players"][0]
+        self.assertEqual(view["healsLeft"], 0)
+        self.assertEqual(view["specialCooldowns"][1], 0)
+
+    def test_area_effects_are_visible_at_cast_location_and_expire(self):
+        for slime, kind, radius in (("bubble", "splash", 105), ("ember", "fire", 115)):
+            with self.subTest(slime=slime):
+                caster = new_player("caster", "Caster", slime, (100, 100))
+                target = new_player("target", "Target", "frost", (100 + radius, 100))
+                self.room["players"] = {"caster": caster, "target": target}
+                use_special(self.room, caster, 2, 100)
+                self.assertEqual(target["hp"], 85)
+                caster["x"] = 200
+                with patch("slime_battle_server.time.monotonic", return_value=100.3):
+                    view = room_state(self.room)["players"][0]
+                self.assertEqual((view["effect"]["kind"], view["effect"]["x"]), (kind, 100))
+                self.assertAlmostEqual(view["effect"]["progress"], 0.5)
+                self.assertAlmostEqual(view["specialCooldowns"][1], 7.7)
+                with patch("slime_battle_server.time.monotonic", return_value=100.7):
+                    self.assertIsNone(room_state(self.room)["players"][0]["effect"])
+
+
 class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.app = create_app()
@@ -74,11 +121,11 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
             await connection.close()
         await self.client.close()
 
-    async def join(self, room="", create=False):
+    async def join(self, room="", create=False, slime="bubble"):
         connection = await self.client.ws_connect("/ws")
         self.connections.append(connection)
         await connection.send_json({
-            "type": "join", "room": room, "create": create, "slime": "bubble",
+            "type": "join", "room": room, "create": create, "slime": slime,
         })
         return connection, await connection.receive_json(timeout=3)
 
@@ -123,6 +170,21 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(replacement["type"], "joined")
         state = await self.wait_for_state(first, lambda value: len(value["players"]) == 12)
         self.assertEqual(len({(p["x"], p["y"]) for p in state["players"]}), 12)
+
+    async def test_restart_restores_frost_heals_and_cooldowns(self):
+        first, created = await self.join(create=True, slime="frost")
+        await self.join(room=created["room"])
+        room = self.app["rooms"][created["room"]]
+        frost = room["players"][created["playerId"]]
+        frost["heals_used"] = 3
+        frost["special_ready"][1] = float("inf")
+        room["phase"] = "finished"
+        await self.wait_for_state(first, lambda value: value["phase"] == "finished")
+        await first.send_json({"type": "restart"})
+        state = await self.wait_for_state(first, lambda value: value["phase"] == "playing")
+        view = next(player for player in state["players"] if player["id"] == created["playerId"])
+        self.assertEqual(view["healsLeft"], 3)
+        self.assertEqual(view["specialCooldowns"], [0, 0])
 
 
 if __name__ == "__main__":

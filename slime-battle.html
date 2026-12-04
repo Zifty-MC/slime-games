@@ -142,7 +142,7 @@
       <article class="slime-choice" data-choice="frost">
         <h3>❄️ Frostbite</h3>
         <p>Special 1: Slow an enemy with a 10-damage ice ball.</p>
-        <p>Special 2: Heal yourself by 20 health.</p>
+        <p>Special 2: Heal yourself by 20 health, up to 3 times per round.</p>
         <button type="button" data-pick="frost">Choose Frostbite</button>
       </article>
       <article class="slime-choice" data-choice="knight">
@@ -171,6 +171,7 @@
       <button id="special-two" type="button" disabled>Special 2</button>
       <button id="restart-button" type="button" hidden>Play again</button>
     </div>
+    <p class="help" id="attack-cooldown">Attack (Space): Ready</p>
     <p class="help">Move with WASD or arrow keys. Press Space to attack: slime balls deal 5 damage and Knight Slime's sword deals 7. Your last movement sets your direction. Special moves have a cooldown.</p>
   </section>
 
@@ -192,6 +193,7 @@
     const context = canvas.getContext("2d");
     const specialOneButton = document.querySelector("#special-one");
     const specialTwoButton = document.querySelector("#special-two");
+    const attackCooldown = document.querySelector("#attack-cooldown");
     const restartButton = document.querySelector("#restart-button");
     const choiceButtons = document.querySelectorAll("[data-pick]");
 
@@ -299,11 +301,11 @@
       const aliveCount = gameState.players.filter(function (player) {
         return player.hp > 0;
       }).length;
+      restartButton.hidden = gameState.phase !== "finished";
       if (gameState.phase === "waiting") {
         gameStatus.textContent = "Waiting for another player (" + gameState.players.length + "/" + gameState.maxPlayers + "). You can move around!";
       } else if (gameState.phase === "finished") {
         gameStatus.textContent = gameState.winner + " wins! Slimes still standing: " + aliveCount + ".";
-        restartButton.hidden = false;
       } else {
         gameStatus.textContent = "Battle on! " + aliveCount + " slime(s) remain.";
       }
@@ -313,10 +315,19 @@
       });
       if (myPlayer) {
         const info = slimeInfo[myPlayer.slime];
-        specialOneButton.textContent = info.specials[0] + " (Q)";
-        specialTwoButton.textContent = info.specials[1] + " (E)";
-        specialOneButton.disabled = gameState.phase !== "playing" || myPlayer.hp <= 0;
-        specialTwoButton.disabled = gameState.phase !== "playing" || myPlayer.hp <= 0;
+        const unavailable = gameState.phase !== "playing" || myPlayer.hp <= 0;
+        const healUsedUp = myPlayer.slime === "frost" && myPlayer.healsLeft === 0;
+        const cooldownLabel = function (seconds) {
+          return seconds > 0 ? Math.ceil(seconds) + "s" : "Ready";
+        };
+        attackCooldown.textContent = "Attack (Space): " +
+          (myPlayer.attackCooldown > 0 ? myPlayer.attackCooldown.toFixed(1) + "s" : "Ready");
+        specialOneButton.textContent = info.specials[0] + " (Q): " + cooldownLabel(myPlayer.specialCooldowns[0]);
+        specialTwoButton.textContent = info.specials[1] + " (E): " +
+          (healUsedUp ? "No heals left" : cooldownLabel(myPlayer.specialCooldowns[1])) +
+          (myPlayer.slime === "frost" ? " (" + myPlayer.healsLeft + "/3 left)" : "");
+        specialOneButton.disabled = unavailable || myPlayer.specialCooldowns[0] > 0;
+        specialTwoButton.disabled = unavailable || myPlayer.specialCooldowns[1] > 0 || healUsedUp;
       }
     }
 
@@ -361,6 +372,30 @@
       if (!gameState) {
         return;
       }
+
+      gameState.players.forEach(function (player) {
+        const effect = player.effect;
+        if (!effect) return;
+        const progress = effect.progress;
+        const radius = (effect.kind === "splash" ? 105 : 115) * (0.25 + 0.75 * progress);
+        context.save();
+        context.globalAlpha = 1 - progress;
+        context.strokeStyle = effect.kind === "splash" ? "#ef72d7" : "#f36a24";
+        context.fillStyle = effect.kind === "splash" ? "#ffd0f4" : "#ffbc42";
+        context.lineWidth = effect.kind === "splash" ? 5 : 8;
+        context.beginPath();
+        context.arc(effect.x, effect.y, radius, 0, Math.PI * 2);
+        context.stroke();
+        for (let i = 0; i < 12; i++) {
+          const angle = i * Math.PI / 6;
+          const x = effect.x + Math.cos(angle) * radius;
+          const y = effect.y + Math.sin(angle) * radius;
+          context.beginPath();
+          context.arc(x, y, effect.kind === "splash" ? 5 : 7, 0, Math.PI * 2);
+          context.fill();
+        }
+        context.restore();
+      });
 
       gameState.projectiles.forEach(function (ball) {
         context.beginPath();
