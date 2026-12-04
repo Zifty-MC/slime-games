@@ -152,6 +152,12 @@
         <p>Special 2: Block 70% of damage from the direction you're facing for 2 seconds. It keeps facing that direction until it expires.</p>
         <button type="button" data-pick="knight">Choose Knight Slime</button>
       </article>
+      <article class="slime-choice" data-choice="master">
+        <h3>Slime Ball Master</h3>
+        <p>Special 1: Rapidly fire 6 slime balls. Cooldown: 12 seconds.</p>
+        <p>Special 2: Hold E or the button for 2 seconds, then release a giant ball for up to 15 damage.</p>
+        <button type="button" data-pick="master">Choose Slime Ball Master</button>
+      </article>
     </div>
 
     <div class="room-controls">
@@ -181,6 +187,7 @@
       ember: { name: "Ember", color: "#f07842", specials: ["Hot Shot", "Fire Ring"] },
       frost: { name: "Frostbite", color: "#56aee8", specials: ["Ice Ball", "Heal"] },
       knight: { name: "Knight Slime", color: "#8f8dad", specials: ["Bow Shot", "Knight Shield"] },
+      master: { name: "Slime Ball Master", color: "#55bd85", specials: ["Rapid Fire", "Charged Ball"] },
     };
 
     const lobby = document.querySelector("#lobby");
@@ -202,6 +209,7 @@
     let gameState = null;
     let playerId = null;
     let connectionError = false;
+    let chargeHeld = false;
     const pressedKeys = new Set();
     const displayedPlayers = new Map();
     const movementKeys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyW", "KeyA", "KeyS", "KeyD"];
@@ -231,6 +239,7 @@
       }
 
       connectionError = false;
+      chargeHeld = false;
       gameState = null;
       displayedPlayers.clear();
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -324,7 +333,8 @@
           (myPlayer.attackCooldown > 0 ? myPlayer.attackCooldown.toFixed(1) + "s" : "Ready");
         specialOneButton.textContent = info.specials[0] + " (Q): " + cooldownLabel(myPlayer.specialCooldowns[0]);
         specialTwoButton.textContent = info.specials[1] + " (E): " +
-          (healUsedUp ? "No heals left" : cooldownLabel(myPlayer.specialCooldowns[1])) +
+          (myPlayer.chargeProgress !== null ? "Charging " + Math.round(myPlayer.chargeProgress * 100) + "%" :
+            healUsedUp ? "No heals left" : cooldownLabel(myPlayer.specialCooldowns[1])) +
           (myPlayer.slime === "frost" ? " (" + myPlayer.healsLeft + "/3 left)" : "");
         specialOneButton.disabled = unavailable || myPlayer.specialCooldowns[0] > 0;
         specialTwoButton.disabled = unavailable || myPlayer.specialCooldowns[1] > 0 || healUsedUp;
@@ -411,7 +421,7 @@
           context.fill();
         } else {
           context.fillStyle = ball.color;
-          context.arc(ball.x, ball.y, 8, 0, Math.PI * 2);
+          context.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
           context.fill();
         }
       });
@@ -421,6 +431,16 @@
         const position = displayedPlayers.get(player.id);
         const { x, y } = position ? displayedPosition(position, now) : player;
         context.globalAlpha = player.hp > 0 ? 1 : 0.35;
+        if (player.chargeProgress !== null) {
+          const radius = 8 + (22 * 1.7 - 8) * player.chargeProgress;
+          const distance = 22 + radius + 4;
+          context.beginPath();
+          context.fillStyle = info.color;
+          context.globalAlpha = 0.7;
+          context.arc(x + player.facing_x * distance, y + player.facing_y * distance, radius, 0, Math.PI * 2);
+          context.fill();
+          context.globalAlpha = 1;
+        }
         context.beginPath();
         context.fillStyle = info.color;
         context.arc(x, y, 22, 0, Math.PI * 2);
@@ -475,6 +495,18 @@
       canvas.focus();
     });
 
+    function startCharge() {
+      if (chargeHeld) return;
+      chargeHeld = true;
+      send({ type: "special", slot: 2 });
+    }
+
+    function stopCharge() {
+      if (!chargeHeld) return;
+      chargeHeld = false;
+      send({ type: "release_charge" });
+    }
+
     document.addEventListener("keydown", function (event) {
       if (gamePanel.hidden) return;
       if (movementKeys.includes(event.code) || event.code === "Space") {
@@ -487,11 +519,15 @@
       }
       if (event.code === "Space" && !event.repeat) send({ type: "attack" });
       if (event.code === "KeyQ" && !event.repeat) send({ type: "special", slot: 1 });
-      if (event.code === "KeyE" && !event.repeat) send({ type: "special", slot: 2 });
+      if (event.code === "KeyE" && !event.repeat) {
+        if (chosenSlime === "master") startCharge();
+        else send({ type: "special", slot: 2 });
+      }
     });
 
     document.addEventListener("keyup", function (event) {
       pressedKeys.delete(event.code);
+      if (event.code === "KeyE" && chosenSlime === "master") stopCharge();
       if (!gamePanel.hidden && movementKeys.includes(event.code)) {
         const movement = getMovement();
         send({ type: "move", dx: movement.dx, dy: movement.dy });
@@ -500,6 +536,7 @@
 
     window.addEventListener("blur", function () {
       pressedKeys.clear();
+      stopCharge();
       send({ type: "move", dx: 0, dy: 0 });
     });
 
@@ -515,7 +552,22 @@
     });
 
     specialTwoButton.addEventListener("click", function () {
-      send({ type: "special", slot: 2 });
+      if (chosenSlime !== "master") send({ type: "special", slot: 2 });
+    });
+
+    specialTwoButton.addEventListener("pointerdown", function (event) {
+      if (chosenSlime !== "master" || event.button !== 0) return;
+      event.preventDefault();
+      specialTwoButton.setPointerCapture(event.pointerId);
+      startCharge();
+    });
+
+    specialTwoButton.addEventListener("pointerup", function () {
+      if (chosenSlime === "master") stopCharge();
+    });
+
+    specialTwoButton.addEventListener("pointercancel", function () {
+      if (chosenSlime === "master") stopCharge();
     });
 
     restartButton.addEventListener("click", function () {

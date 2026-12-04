@@ -4,7 +4,10 @@ from unittest.mock import patch
 
 from aiohttp.test_utils import TestClient, TestServer
 
-from slime_battle_server import attack, create_app, damage_player, new_player, room_state, use_special
+from slime_battle_server import (
+    attack, create_app, damage_player, new_player, release_charge, room_state,
+    update_rapid_fire, use_special,
+)
 
 
 class KnightSlimeTests(unittest.TestCase):
@@ -109,6 +112,66 @@ class SpecialMoveTests(unittest.TestCase):
                     self.assertIsNone(room_state(self.room)["players"][0]["effect"])
 
 
+class SlimeBallMasterTests(unittest.TestCase):
+    def setUp(self):
+        self.master = new_player("master", "Master", "master", (100, 100))
+        target = new_player("target", "Target", "bubble", (700, 400))
+        self.room = {
+            "phase": "playing",
+            "players": {"master": self.master, "target": target},
+            "projectiles": [],
+            "winner": None,
+        }
+
+    def test_rapid_fire_sends_six_normal_balls_and_has_cooldown(self):
+        use_special(self.room, self.master, 1, 100)
+        self.assertEqual(len(self.room["projectiles"]), 1)
+        update_rapid_fire(self.room, self.master, 100.14)
+        self.assertEqual(len(self.room["projectiles"]), 1)
+        update_rapid_fire(self.room, self.master, 101)
+        self.assertEqual(len(self.room["projectiles"]), 6)
+        self.assertTrue(all(ball["damage"] == 5 for ball in self.room["projectiles"]))
+        use_special(self.room, self.master, 1, 111.9)
+        self.assertEqual(len(self.room["projectiles"]), 6)
+        use_special(self.room, self.master, 1, 112)
+        self.assertEqual(len(self.room["projectiles"]), 7)
+        self.master["hp"] = 0
+        update_rapid_fire(self.room, self.master, 113)
+        self.assertEqual(len(self.room["projectiles"]), 7)
+
+    def test_charged_ball_size_damage_and_cooldown(self):
+        use_special(self.room, self.master, 2, 100)
+        use_special(self.room, self.master, 2, 101)
+        with patch("slime_battle_server.time.monotonic", return_value=101):
+            self.assertEqual(room_state(self.room)["players"][0]["chargeProgress"], 0.5)
+        release_charge(self.room, self.master, 102)
+        ball = self.room["projectiles"][0]
+        self.assertAlmostEqual(ball["radius"], 22 * 1.7)
+        self.assertEqual(ball["damage"], 15)
+        with patch("slime_battle_server.time.monotonic", return_value=102):
+            state = room_state(self.room)
+        self.assertAlmostEqual(state["projectiles"][0]["radius"], 22 * 1.7)
+        self.assertEqual(state["players"][0]["specialCooldowns"][1], 8)
+        use_special(self.room, self.master, 2, 109)
+        release_charge(self.room, self.master, 109.5)
+        self.assertEqual(len(self.room["projectiles"]), 1)
+        use_special(self.room, self.master, 2, 110)
+        release_charge(self.room, self.master, 111)
+        self.assertEqual(self.room["projectiles"][1]["damage"], 10)
+        self.assertAlmostEqual(self.room["projectiles"][1]["radius"], (8 + 22 * 1.7) / 2)
+
+    def test_charge_cannot_fire_after_death_or_round_end(self):
+        use_special(self.room, self.master, 2, 100)
+        self.master["hp"] = 0
+        release_charge(self.room, self.master, 102)
+        self.assertEqual(self.room["projectiles"], [])
+        self.master["hp"] = 100
+        use_special(self.room, self.master, 2, 103)
+        self.room["phase"] = "finished"
+        release_charge(self.room, self.master, 105)
+        self.assertEqual(self.room["projectiles"], [])
+
+
 class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.app = create_app()
@@ -185,6 +248,21 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
         view = next(player for player in state["players"] if player["id"] == created["playerId"])
         self.assertEqual(view["healsLeft"], 3)
         self.assertEqual(view["specialCooldowns"], [0, 0])
+
+    async def test_charged_ball_over_websocket_hits_with_its_full_size(self):
+        first, created = await self.join(create=True, slime="master")
+        _, joined = await self.join(room=created["room"])
+        room = self.app["rooms"][created["room"]]
+        master = room["players"][created["playerId"]]
+        target = room["players"][joined["playerId"]]
+        target["x"], target["y"] = 190, 100
+        await first.send_json({"type": "special", "slot": 2})
+        await self.wait_for_state(first, lambda value: value["players"][0]["chargeProgress"] is not None)
+        master["charge_started"] -= 2
+        await first.send_json({"type": "release_charge"})
+        state = await self.wait_for_state(first, lambda value: value["players"][1]["hp"] < 100)
+        self.assertEqual(state["players"][1]["hp"], 85)
+        self.assertGreater(state["players"][0]["specialCooldowns"][1], 0)
 
 
 if __name__ == "__main__":

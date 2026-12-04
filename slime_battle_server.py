@@ -20,11 +20,15 @@ SPAWNS = [
 MAX_PLAYERS = len(SPAWNS)
 HEAL_LIMIT = 3
 EFFECT_DURATION = 0.6
+CHARGE_TIME = 2
+SLIME_RADIUS = 22
+BALL_RADIUS = 8
 SLIMES = {
     "bubble": {"name": "Bubblegum", "color": "#e879d8", "specials": ["Shield", "Splash"]},
     "ember": {"name": "Ember", "color": "#f07842", "specials": ["Hot Shot", "Fire Ring"]},
     "frost": {"name": "Frostbite", "color": "#56aee8", "specials": ["Ice Ball", "Heal"]},
     "knight": {"name": "Knight Slime", "color": "#8f8dad", "specials": ["Bow Shot", "Knight Shield"]},
+    "master": {"name": "Slime Ball Master", "color": "#55bd85", "specials": ["Rapid Fire", "Charged Ball"]},
 }
 
 
@@ -55,6 +59,9 @@ def new_player(player_id, name, slime_id, spawn):
         "special_ready": [0, 0],
         "heals_used": 0,
         "effect": None,
+        "charge_started": None,
+        "rapid_remaining": 0,
+        "rapid_next": 0,
         "ws": None,
     }
 
@@ -74,6 +81,12 @@ def player_view(player, now):
         "slashing": player["slash_until"] > now,
         "slash_x": player["slash_x"],
         "slash_y": player["slash_y"],
+        "facing_x": player["facing_x"],
+        "facing_y": player["facing_y"],
+        "chargeProgress": (
+            min(1, max(0, (now - player["charge_started"]) / CHARGE_TIME))
+            if player["charge_started"] is not None and player["hp"] > 0 else None
+        ),
         "attackCooldown": max(0, player["attack_ready"] - now),
         "specialCooldowns": [max(0, ready - now) for ready in player["special_ready"]],
         "healsLeft": HEAL_LIMIT - player["heals_used"],
@@ -102,6 +115,7 @@ def room_state(room):
                 "kind": ball.get("kind", "ball"),
                 "dx": ball["dx"],
                 "dy": ball["dy"],
+                "radius": ball.get("radius", BALL_RADIUS),
             }
             for ball in room["projectiles"]
         ],
@@ -136,6 +150,21 @@ def damage_player(player, damage, now, source_x, source_y):
     player["hp"] = max(0, round(player["hp"] - damage, 2))
 
 
+def fire_slime_ball(room, player, damage=5, radius=BALL_RADIUS):
+    room["projectiles"].append({
+        "x": player["x"],
+        "y": player["y"],
+        "dx": player["facing_x"],
+        "dy": player["facing_y"],
+        "owner": player["id"],
+        "damage": damage,
+        "speed": 300,
+        "color": SLIMES[player["slime"]]["color"],
+        "slow": 0,
+        "radius": radius,
+    })
+
+
 def attack(room, player, now):
     if room["phase"] != "playing" or player["hp"] <= 0 or player["attack_ready"] > now:
         return
@@ -155,17 +184,7 @@ def attack(room, player, now):
                 damage_player(target, 7, now, -dx, -dy)
         finish_if_one_left(room)
     else:
-        room["projectiles"].append({
-            "x": player["x"],
-            "y": player["y"],
-            "dx": player["facing_x"],
-            "dy": player["facing_y"],
-            "owner": player["id"],
-            "damage": 5,
-            "speed": 300,
-            "color": SLIMES[player["slime"]]["color"],
-            "slow": 0,
-        })
+        fire_slime_ball(room, player)
 
 
 def finish_if_one_left(room):
@@ -173,6 +192,9 @@ def finish_if_one_left(room):
     if room["phase"] == "playing" and len(alive) <= 1:
         room["phase"] = "finished"
         room["winner"] = alive[0]["name"] if alive else "Nobody"
+        for player in room["players"].values():
+            player["charge_started"] = None
+            player["rapid_remaining"] = 0
 
 
 def use_special(room, player, slot, now):
@@ -183,6 +205,10 @@ def use_special(room, player, slot, now):
 
     slime_id = player["slime"]
     if slime_id == "frost" and slot == 2 and player["heals_used"] >= HEAL_LIMIT:
+        return
+    if slime_id == "master" and slot == 2:
+        if player["charge_started"] is None:
+            player["charge_started"] = now
         return
     cooldown = 8
     if slime_id == "bubble" and slot == 1:
@@ -244,9 +270,37 @@ def use_special(room, player, slot, now):
         player["shield_until"] = now + 2
         player["shield_x"] = player["facing_x"]
         player["shield_y"] = player["facing_y"]
+    elif slime_id == "master" and slot == 1:
+        player["rapid_remaining"] = 6
+        player["rapid_next"] = now
+        update_rapid_fire(room, player, now)
+        cooldown = 12
 
     player["special_ready"][slot - 1] = now + cooldown
     finish_if_one_left(room)
+
+
+def update_rapid_fire(room, player, now):
+    if room["phase"] != "playing" or player["hp"] <= 0:
+        player["rapid_remaining"] = 0
+        return
+    while player["rapid_remaining"] > 0 and player["rapid_next"] <= now:
+        fire_slime_ball(room, player)
+        player["rapid_remaining"] -= 1
+        player["rapid_next"] += 0.15
+
+
+def release_charge(room, player, now):
+    started = player["charge_started"]
+    if player["slime"] != "master" or started is None:
+        return
+    player["charge_started"] = None
+    if room["phase"] != "playing" or player["hp"] <= 0:
+        return
+    progress = min(1, max(0, (now - started) / CHARGE_TIME))
+    radius = BALL_RADIUS + (SLIME_RADIUS * 1.7 - BALL_RADIUS) * progress
+    fire_slime_ball(room, player, damage=round(5 + 10 * progress, 2), radius=radius)
+    player["special_ready"][1] = now + 8
 
 
 async def websocket_handler(request):
@@ -343,6 +397,8 @@ async def websocket_handler(request):
             attack(room, player, time.monotonic())
         elif data.get("type") == "special":
             use_special(room, player, data.get("slot"), time.monotonic())
+        elif data.get("type") == "release_charge":
+            release_charge(room, player, time.monotonic())
         elif data.get("type") == "restart" and room["phase"] == "finished":
             if len(room["players"]) >= 2:
                 room["projectiles"] = []
@@ -386,6 +442,10 @@ async def game_loop(app):
                     player["y"] = max(25, min(ARENA_HEIGHT - 25, player["y"] + player["dy"] * speed * delta))
 
             if room["phase"] == "playing":
+                for player in room["players"].values():
+                    update_rapid_fire(room, player, now)
+                    if player["hp"] <= 0:
+                        player["charge_started"] = None
                 remaining = []
                 for ball in room["projectiles"]:
                     ball["x"] += ball["dx"] * ball["speed"] * delta
@@ -394,7 +454,8 @@ async def game_loop(app):
                     for target in room["players"].values():
                         if target["id"] == ball["owner"] or target["hp"] <= 0:
                             continue
-                        if math.hypot(target["x"] - ball["x"], target["y"] - ball["y"]) <= 27:
+                        hit_radius = 27 if ball.get("radius", BALL_RADIUS) == BALL_RADIUS else SLIME_RADIUS + ball["radius"]
+                        if math.hypot(target["x"] - ball["x"], target["y"] - ball["y"]) <= hit_radius:
                             hit = target
                             break
                     if hit is not None:
