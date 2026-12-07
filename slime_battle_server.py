@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import os
+import random
 import re
 import secrets
 import string
@@ -31,15 +32,50 @@ ZONE_RADIUS = 100
 WALL_HALF_THICKNESS = 3
 WALL_CHARGES = 2
 TICK_INTERVAL = 1 / 30
+PUBLIC_BOT_WAIT = 5
+PUBLIC_BOT_REMOVAL_WAIT = 20
+PUBLIC_RESTART_WAIT = 5
+PUBLIC_BOTS = 2
 SLIMES = {
     "bubble": {"name": "Bubblegum", "color": "#e879d8", "specials": ["Shield", "Splash"]},
     "ember": {"name": "Ember", "color": "#f07842", "specials": ["Hot Shot", "Fire Ring"]},
     "frost": {"name": "Frostbite", "color": "#56aee8", "specials": ["Ice Ball", "Heal"]},
-    "knight": {"name": "Knight Slime", "color": "#8f8dad", "specials": ["Bow Shot", "Knight Shield"]},
+    "knight": {"name": "Knight Slime", "color": "#8f8dad", "specials": ["Dash", "Knight Shield"]},
     "master": {"name": "Slime Ball Master", "color": "#55bd85", "specials": ["Rapid Fire", "Charged Ball"]},
     "zone": {"name": "Zone", "color": "#a265d6", "specials": ["Wall", "Damage Zone"]},
     "tank": {"name": "Tank", "color": "#b0804d", "specials": ["Ram"]},
 }
+BOSSES = {
+    "juggernaut": {
+        "name": "Juggernaut", "color": "#c4453f", "hp": 400,
+        "specials": ["Fly", "Shockwave Punch", "Laser Eyes"],
+    },
+    "king": {
+        "name": "King", "color": "#d4a72c", "hp": 500,
+        "specials": ["Minion Summon", "Sword Rain", "Judgement of the King"],
+    },
+}
+SLIME_COLORS = {
+    **{key: value["color"] for key, value in SLIMES.items()},
+    **{key: value["color"] for key, value in BOSSES.items()},
+    "minion": "#9bbf3a",
+}
+MAX_HP = {"tank": 200, "juggernaut": 400, "king": 500, "minion": 25}
+SLASH_STATS = {"knight": (70, 9), "tank": (55, 5), "juggernaut": (70, 8), "king": (75, 8)}
+FOLLOWING_SLASHERS = ("knight", "juggernaut", "king")
+BOSS_TEAM = 1
+HERO_TEAM = 2
+BOSS_PICK_TIME = 15
+FLY_TIME = 1.5
+FLY_SPEED = 500
+FLY_TURN_RATE = 1.2
+FLY_DAMAGE = 30
+LASER_TIME = 3
+LASER_LENGTH = 900
+LASER_HIT_DISTANCE = SLIME_RADIUS + 10
+RAIN_RADIUS = 140
+RAIN_WARNING = 2
+RAIN_SWORDS = 10
 
 
 def new_room_code():
@@ -69,7 +105,7 @@ def validate_player_name(value):
 
 
 def new_player(player_id, name, slime_id, spawn):
-    max_hp = 200 if slime_id == "tank" else 100
+    max_hp = MAX_HP.get(slime_id, 100)
     return {
         "id": player_id,
         "name": name,
@@ -90,17 +126,28 @@ def new_player(player_id, name, slime_id, spawn):
         "slash_until": 0,
         "slash_x": 0,
         "slash_y": 0,
+        "slash_hits": set(),
         "slow_until": 0,
         "attack_ready": 0,
-        "special_ready": [0, 0],
+        "special_ready": [0, 0, 0] if slime_id in BOSSES else [0, 0],
         "heals_used": 0,
         "wall_charges": WALL_CHARGES,
         "effect": None,
         "charge_started": None,
         "rapid_remaining": 0,
         "rapid_next": 0,
+        "dash_until": 0,
+        "dash_x": 0,
+        "dash_y": 0,
         "ram_until": 0,
         "ram_hits": set(),
+        "fly_until": 0,
+        "fly_x": 1,
+        "fly_y": 0,
+        "fly_hits": set(),
+        "laser_until": 0,
+        "laser_next": 0,
+        "laser_ticks": 0,
         "ws": None,
     }
 
@@ -118,7 +165,7 @@ def cooldown_view(ready, now):
 
 def player_view(player, now):
     effect = player["effect"]
-    return {
+    view = {
         "id": player["id"],
         "name": player["name"],
         "slime": player["slime"],
@@ -128,6 +175,7 @@ def player_view(player, now):
         "maxHp": player["max_hp"],
         "team": player["team"],
         "spectator": player["spectator"],
+        "isBot": player.get("bot", False),
         "shielded": player["shield_until"] > now,
         "shield_x": round(player["shield_x"], 3),
         "shield_y": round(player["shield_y"], 3),
@@ -152,12 +200,36 @@ def player_view(player, now):
             "progress": round(1 - (effect["until"] - now) / EFFECT_DURATION, 3),
         } if effect and effect["until"] > now else None,
     }
+    if player.get("minion"):
+        view["isMinion"] = True
+    if player["fly_until"] > now and player["hp"] > 0:
+        view["flying"] = True
+    if player["laser_until"] > now and player["hp"] > 0:
+        view["laser"] = True
+    return view
+
+
+def hazard_view(hazard, now):
+    landed = now >= hazard["land"]
+    if landed:
+        progress = (now - hazard["land"]) / max(1e-6, hazard["until"] - hazard["land"])
+    else:
+        progress = (now - hazard["start"]) / max(1e-6, hazard["land"] - hazard["start"])
+    return {
+        "kind": hazard["kind"],
+        "x": round(hazard["x"], 1),
+        "y": round(hazard["y"], 1),
+        "radius": hazard["radius"],
+        "progress": round(min(1, max(0, progress)), 3),
+        "landed": landed,
+    }
 
 
 def room_state(room):
     now = time.monotonic()
-    return {
+    state = {
         "type": "state",
+        "public": room.get("public", False),
         "phase": room["phase"],
         "winner": room["winner"],
         "maxPlayers": MAX_PLAYERS,
@@ -185,6 +257,15 @@ def room_state(room):
             for ball in room["projectiles"]
         ],
     }
+    if room.get("mode") == "juggernaut":
+        state["mode"] = "juggernaut"
+        state["bossId"] = room.get("boss_id")
+        if room["phase"] == "boss_pick":
+            state["bossPickSeconds"] = max(0, math.ceil(room["boss_pick_until"] - now))
+    hazards = [hazard_view(hazard, now) for hazard in room.get("hazards", [])]
+    if hazards:
+        state["hazards"] = hazards
+    return state
 
 
 async def send_error(ws, message):
@@ -234,9 +315,13 @@ def damage_player(player, damage, now, source_x, source_y):
     player["hp"] = max(0, round(player["hp"] - damage, 2))
 
 
+def uses_teams(room):
+    return room.get("teamCount", 0) > 0 or room.get("mode") == "juggernaut"
+
+
 def is_ally(room, owner_id, owner_team, target):
     return target["id"] == owner_id or (
-        room.get("teamCount", 0) > 0
+        uses_teams(room)
         and owner_team is not None
         and target["team"] == owner_team
     )
@@ -252,63 +337,237 @@ def fire_slime_ball(room, player, damage=5, radius=BALL_RADIUS):
         "team": player["team"],
         "damage": damage,
         "speed": 300,
-        "color": SLIMES[player["slime"]]["color"],
+        "color": SLIME_COLORS[player["slime"]],
         "slow": 0,
         "radius": radius,
     })
 
 
+def update_slash(room, player, now):
+    if room["phase"] != "playing" or player["hp"] <= 0 or player["slash_until"] <= now:
+        return
+    reach, damage = SLASH_STATS.get(player["slime"], (55, 5))
+    for target in room["players"].values():
+        if target["id"] in player["slash_hits"] or is_ally(room, player["id"], player["team"], target) or target["hp"] <= 0:
+            continue
+        dx = target["x"] - player["x"]
+        dy = target["y"] - player["y"]
+        distance = math.hypot(dx, dy)
+        facing = dx * player["slash_x"] + dy * player["slash_y"]
+        if distance <= reach and (distance == 0 or facing >= distance / math.sqrt(2)):
+            player["slash_hits"].add(target["id"])
+            damage_player(target, damage, now, -dx, -dy)
+    finish_if_one_left(room)
+
+
 def attack(room, player, now):
     if room["phase"] != "playing" or player["hp"] <= 0 or player["attack_ready"] > now:
         return
-    player["attack_ready"] = now + 0.6
+    minion = player["slime"] == "minion"
+    player["attack_ready"] = now + (1 if minion else 0.6)
     if player["slime"] == "zone":
         player["effect"] = {"kind": "zone-hit", "x": player["x"], "y": player["y"], "until": now + EFFECT_DURATION}
         for target in room["players"].values():
             if not is_ally(room, player["id"], player["team"], target) and math.hypot(target["x"] - player["x"], target["y"] - player["y"]) <= 65:
                 damage_player(target, 3, now, player["x"] - target["x"], player["y"] - target["y"])
         finish_if_one_left(room)
-    elif player["slime"] in ("knight", "tank"):
+    elif player["slime"] in SLASH_STATS:
         player["slash_until"] = now + 0.25
         player["slash_x"] = player["facing_x"]
         player["slash_y"] = player["facing_y"]
-        for target in room["players"].values():
-            if is_ally(room, player["id"], player["team"], target) or target["hp"] <= 0:
-                continue
-            dx = target["x"] - player["x"]
-            dy = target["y"] - player["y"]
-            distance = math.hypot(dx, dy)
-            facing = dx * player["facing_x"] + dy * player["facing_y"]
-            reach = 70 if player["slime"] == "knight" else 55
-            if distance <= reach and (distance == 0 or facing >= distance / math.sqrt(2)):
-                damage_player(target, 7 if player["slime"] == "knight" else 5, now, -dx, -dy)
-        finish_if_one_left(room)
+        player["slash_hits"].clear()
+        update_slash(room, player, now)
     else:
-        fire_slime_ball(room, player)
+        fire_slime_ball(room, player, damage=20 if minion else 5)
 
 
 def finish_if_one_left(room):
+    if room["phase"] != "playing":
+        return
     alive = [player for player in room["players"].values() if player["hp"] > 0]
-    teams_alive = {player["team"] for player in alive}
-    finished = len(teams_alive) <= 1 if room.get("teamCount", 0) else len(alive) <= 1
-    if room["phase"] == "playing" and finished:
-        room["phase"] = "finished"
-        if not alive:
-            room["winner"] = "Nobody"
-        elif room.get("teamCount", 0):
-            room["winner"] = f"Team {alive[0]['team']}"
+    if room.get("mode") == "juggernaut":
+        boss = room["players"].get(room.get("boss_id"))
+        boss_alive = boss is not None and boss["hp"] > 0
+        heroes_alive = any(player["team"] == HERO_TEAM and not player.get("minion") for player in alive)
+        finished = not boss_alive or not heroes_alive
+        if not boss_alive:
+            winner = "Heroes" if heroes_alive else "Nobody"
         else:
-            room["winner"] = alive[0]["name"]
+            winner = boss["name"]
+    else:
+        teams_alive = {player["team"] for player in alive}
+        finished = len(teams_alive) <= 1 if room.get("teamCount", 0) else len(alive) <= 1
+        if not alive:
+            winner = "Nobody"
+        elif room.get("teamCount", 0):
+            winner = f"Team {alive[0]['team']}"
+        else:
+            winner = alive[0]["name"]
+    if finished:
+        room["phase"] = "finished"
+        room["winner"] = winner
+        room["hazards"] = []
         for player in room["players"].values():
             player["charge_started"] = None
             player["rapid_remaining"] = 0
+            player["dash_until"] = 0
             player["ram_until"] = 0
+            player["fly_until"] = 0
+            player["laser_until"] = 0
+            player["laser_ticks"] = 0
+            if player.get("minion"):
+                player["hp"] = 0
+
+
+def unit_facing(player):
+    length = math.hypot(player["facing_x"], player["facing_y"])
+    if length == 0:
+        return 1, 0
+    return player["facing_x"] / length, player["facing_y"] / length
+
+
+def add_hazard(room, kind, x, y, radius, start, land, until, damage=0, owner=None, team=None):
+    room.setdefault("hazards", []).append({
+        "kind": kind, "x": x, "y": y, "radius": radius, "start": start, "land": land,
+        "until": until, "damage": damage, "owner": owner, "team": team, "applied": False,
+    })
+
+
+def update_hazards(room, now):
+    hazards = room.get("hazards")
+    if not hazards:
+        return
+    for hazard in hazards:
+        if hazard["applied"] or not hazard["damage"] or now < hazard["land"]:
+            continue
+        hazard["applied"] = True
+        for target in room["players"].values():
+            if (
+                target["hp"] > 0
+                and not is_ally(room, hazard["owner"], hazard["team"], target)
+                and math.hypot(target["x"] - hazard["x"], target["y"] - hazard["y"]) <= hazard["radius"]
+            ):
+                damage_player(target, hazard["damage"], now, 0, 0)
+    room["hazards"] = [hazard for hazard in hazards if hazard["until"] > now]
+    finish_if_one_left(room)
+
+
+def fire_weapon(room, player, angle, kind, damage, speed, radius, color):
+    room["projectiles"].append({
+        "x": player["x"], "y": player["y"], "dx": math.cos(angle), "dy": math.sin(angle),
+        "owner": player["id"], "team": player["team"], "damage": damage, "speed": speed,
+        "color": color, "slow": 0, "radius": radius, "kind": kind,
+    })
+
+
+def shockwave_punch(room, player, now):
+    fx, fy = unit_facing(player)
+    player["effect"] = {"kind": "punch", "x": player["x"] + fx * 40, "y": player["y"] + fy * 40, "until": now + EFFECT_DURATION}
+    punched = set()
+    for target in room["players"].values():
+        if target["hp"] <= 0 or is_ally(room, player["id"], player["team"], target):
+            continue
+        dx, dy = target["x"] - player["x"], target["y"] - player["y"]
+        distance = math.hypot(dx, dy)
+        if distance <= 75 and (distance == 0 or dx * fx + dy * fy >= distance / math.sqrt(2)):
+            punched.add(target["id"])
+            damage_player(target, 30, now, -dx, -dy)
+    room["projectiles"].append({
+        "x": player["x"] + fx * 30, "y": player["y"] + fy * 30, "dx": fx, "dy": fy,
+        "owner": player["id"], "team": player["team"], "damage": 15, "speed": 320,
+        "color": "#ff9f43", "slow": 0, "radius": 30, "kind": "shockwave",
+        "pierce": True, "hit_ids": punched,
+    })
+
+
+def summon_minions(room, player):
+    for minion_id in [key for key, other in room["players"].items() if other.get("minion") and other["owner"] == player["id"]]:
+        del room["players"][minion_id]
+    fx, fy = unit_facing(player)
+    for side in (-1, 1):
+        minion_id = "minion-" + secrets.token_hex(4)
+        x = max(25, min(ARENA_WIDTH - 25, player["x"] + fx * 45 - fy * 45 * side))
+        y = max(25, min(ARENA_HEIGHT - 25, player["y"] + fy * 45 + fx * 45 * side))
+        minion = new_player(minion_id, "Minion", "minion", (x, y))
+        minion.update({"bot": True, "minion": True, "owner": player["id"], "team": player["team"], "spawn_index": None})
+        room["players"][minion_id] = minion
+
+
+def start_sword_rain(room, player, now):
+    add_hazard(room, "warn", player["x"], player["y"], RAIN_RADIUS, now, now + RAIN_WARNING, now + RAIN_WARNING)
+    for index in range(RAIN_SWORDS):
+        angle = random.uniform(0, 2 * math.pi)
+        distance = RAIN_RADIUS * math.sqrt(random.random())
+        land = now + RAIN_WARNING + index * 0.1
+        add_hazard(
+            room, "sword", player["x"] + math.cos(angle) * distance, player["y"] + math.sin(angle) * distance,
+            32, land - 0.35, land, land + 0.4, random.randint(25, 30), player["id"], player["team"],
+        )
+
+
+def judgement_of_the_king(room, player, now):
+    for index in range(8):
+        angle = index * math.pi / 4
+        fire_weapon(room, player, angle, "arrow", 10, 400, BALL_RADIUS, "#c9a227")
+        fire_weapon(room, player, angle + math.pi / 8, "spear", 15, 300, 10, "#8a5a2b")
+    for index in range(4):
+        angle = math.pi / 4 + index * math.pi / 2
+        add_hazard(
+            room, "slam", player["x"] + math.cos(angle) * 120, player["y"] + math.sin(angle) * 120,
+            80, now, now + 0.8, now + 1.2, 25, player["id"], player["team"],
+        )
+
+
+def update_laser(room, player, now):
+    if player["laser_ticks"] <= 0:
+        return
+    if room["phase"] != "playing" or player["hp"] <= 0:
+        player["laser_ticks"] = 0
+        player["laser_until"] = 0
+        return
+    while player["laser_ticks"] > 0 and player["laser_next"] <= now:
+        fx, fy = unit_facing(player)
+        start = (player["x"], player["y"])
+        end = (start[0] + fx * LASER_LENGTH, start[1] + fy * LASER_LENGTH)
+        for target in room["players"].values():
+            if (
+                target["hp"] > 0
+                and not is_ally(room, player["id"], player["team"], target)
+                and point_segment_distance((target["x"], target["y"]), start, end) <= LASER_HIT_DISTANCE + body_radius(target) - SLIME_RADIUS
+            ):
+                damage_player(target, 10, now, -fx, -fy)
+        player["laser_ticks"] -= 1
+        player["laser_next"] += 1
+    finish_if_one_left(room)
+
+
+def fly_step(room, player, now, delta):
+    heading = math.atan2(player["fly_y"], player["fly_x"])
+    if player["dx"] or player["dy"]:
+        difference = (math.atan2(player["dy"], player["dx"]) - heading + math.pi) % (2 * math.pi) - math.pi
+        turn = FLY_TURN_RATE * delta
+        heading += max(-turn, min(turn, difference))
+    player["fly_x"], player["fly_y"] = math.cos(heading), math.sin(heading)
+    player["facing_x"], player["facing_y"] = player["fly_x"], player["fly_y"]
+    start = (player["x"], player["y"])
+    move_player(room, player, player["fly_x"] * FLY_SPEED * delta, player["fly_y"] * FLY_SPEED * delta, now)
+    end = (player["x"], player["y"])
+    for target in room["players"].values():
+        if (
+            target["hp"] > 0
+            and target["id"] not in player["fly_hits"]
+            and not is_ally(room, player["id"], player["team"], target)
+            and point_segment_distance((target["x"], target["y"]), start, end) <= body_radius(player) + body_radius(target)
+        ):
+            player["fly_hits"].add(target["id"])
+            damage_player(target, FLY_DAMAGE, now, start[0] - target["x"], start[1] - target["y"])
+    finish_if_one_left(room)
 
 
 def use_special(room, player, slot, now):
-    if room["phase"] != "playing" or player["hp"] <= 0 or slot not in (1, 2):
+    if room["phase"] != "playing" or player["hp"] <= 0 or slot not in (1, 2, 3):
         return
-    if player["special_ready"][slot - 1] > now:
+    if slot > len(player["special_ready"]) or player["special_ready"][slot - 1] > now:
         return
 
     slime_id = player["slime"]
@@ -321,8 +580,31 @@ def use_special(room, player, slot, now):
             player["charge_started"] = now
         return
     cooldown = 8
-    if slime_id == "bubble" and slot == 1:
+    if slime_id == "juggernaut" and slot == 1:
+        player["fly_until"] = now + FLY_TIME
+        player["fly_x"], player["fly_y"] = unit_facing(player)
+        player["fly_hits"].clear()
+        cooldown = 10
+    elif slime_id == "juggernaut" and slot == 2:
+        shockwave_punch(room, player, now)
+        cooldown = 10
+    elif slime_id == "juggernaut" and slot == 3:
+        player["laser_until"] = now + LASER_TIME
+        player["laser_next"] = now + 1
+        player["laser_ticks"] = LASER_TIME
+        cooldown = 14
+    elif slime_id == "king" and slot == 1:
+        summon_minions(room, player)
+        cooldown = 15
+    elif slime_id == "king" and slot == 2:
+        start_sword_rain(room, player, now)
+        cooldown = 12
+    elif slime_id == "king" and slot == 3:
+        judgement_of_the_king(room, player, now)
+        cooldown = 20
+    elif slime_id == "bubble" and slot == 1:
         player["shield_until"] = now + 3
+        cooldown = 14
     elif slime_id == "bubble" and slot == 2:
         player["effect"] = {"kind": "splash", "x": player["x"], "y": player["y"], "until": now + EFFECT_DURATION}
         for target in room["players"].values():
@@ -367,21 +649,12 @@ def use_special(room, player, slot, now):
         player["heals_used"] += 1
         cooldown = 12
     elif slime_id == "knight" and slot == 1:
-        room["projectiles"].append({
-            "x": player["x"],
-            "y": player["y"],
-            "dx": player["facing_x"],
-            "dy": player["facing_y"],
-            "owner": player["id"],
-            "team": player["team"],
-            "damage": 10,
-            "speed": 350,
-            "color": "#745236",
-            "slow": 0,
-            "kind": "arrow",
-        })
+        player["dash_until"] = now + 2
+        player["dash_x"] = player["facing_x"]
+        player["dash_y"] = player["facing_y"]
+        cooldown = 5
     elif slime_id == "knight" and slot == 2:
-        player["shield_until"] = now + 2
+        player["shield_until"] = now + 6
         player["shield_x"] = player["facing_x"]
         player["shield_y"] = player["facing_y"]
     elif slime_id == "master" and slot == 1:
@@ -490,7 +763,7 @@ def move_player(room, player, dx, dy, now):
         start = (player["x"], player["y"])
         value = max(25, min(maximum - 25, player[axis] + delta))
         end = (value, player["y"]) if axis == "x" else (player["x"], value)
-        if not blocked_by_wall(room, player["id"], start, end, SLIME_RADIUS, now, allow_escape=True, owner_team=player["team"]):
+        if not blocked_by_wall(room, player["id"], start, end, body_radius(player), now, allow_escape=True, owner_team=player["team"]):
             player[axis] = value
 
     end_position = (player["x"], player["y"])
@@ -522,10 +795,18 @@ def move_player(room, player, dx, dy, now):
     finish_if_one_left(room)
 
 
+def body_radius(player):
+    return SLIME_RADIUS * 2 if player["slime"] == "juggernaut" else SLIME_RADIUS
+
+
 def player_speed(player, now):
     speed = 80 if player["slow_until"] > now else 160
     if player["slime"] == "tank":
         speed *= 0.75
+    elif player["slime"] == "juggernaut":
+        speed *= 0.7
+    elif player["slime"] == "minion":
+        speed *= 0.8
     return speed * 2 if player["ram_until"] > now else speed
 
 
@@ -545,6 +826,189 @@ def update_zones(room, now):
                 zone["next_damage"][player["id"]] = now + 0.5
         zone["next_damage"] = {key: value for key, value in zone["next_damage"].items() if key in inside}
     finish_if_one_left(room)
+
+
+def reset_player(player, slime_id):
+    ws_connection = player["ws"]
+    team = player["team"]
+    player.update(new_player(player["id"], player["name"], slime_id, SPAWNS[player["spawn_index"]]))
+    player["ws"] = ws_connection
+    player["team"] = team
+
+
+def restart_round(room):
+    room["projectiles"] = []
+    room["walls"] = []
+    room["zones"] = []
+    room["winner"] = None
+    room["phase"] = "waiting" if room["teamCount"] or len(room["players"]) < 2 else "playing"
+    room["finished_since"] = None
+    for current in room["players"].values():
+        reset_player(current, current["slime"])
+
+
+def begin_boss_round(room, now):
+    room["players"] = {key: player for key, player in room["players"].items() if not player.get("minion")}
+    room["projectiles"] = []
+    room["walls"] = []
+    room["zones"] = []
+    room["hazards"] = []
+    room["winner"] = None
+    players = list(room["players"].values())
+    used = room.setdefault("boss_used", set())
+    used.intersection_update(room["players"])
+    candidates = [player for player in players if player["id"] not in used]
+    if not candidates:
+        used.clear()
+        candidates = [player for player in players if player["id"] != room.get("boss_id")] or players
+    boss = random.choice(candidates)
+    used.add(boss["id"])
+    room["boss_id"] = boss["id"]
+    for player in players:
+        reset_player(player, player["base_slime"])
+        player["team"] = BOSS_TEAM if player is boss else HERO_TEAM
+    room["boss_pick_until"] = now + BOSS_PICK_TIME
+    room["phase"] = "boss_pick"
+
+
+def choose_boss(room, boss_id, choice):
+    if room.get("mode") != "juggernaut" or room["phase"] != "boss_pick" or boss_id != room.get("boss_id"):
+        return False
+    if not isinstance(choice, str) or choice not in BOSSES or boss_id not in room["players"]:
+        return False
+    reset_player(room["players"][boss_id], choice)
+    room["phase"] = "playing"
+    return True
+
+
+def update_boss_pick(room, now):
+    if room.get("mode") != "juggernaut" or room["phase"] != "boss_pick":
+        return
+    if len(room["players"]) < 2:
+        room["phase"] = "waiting"
+    elif room.get("boss_id") not in room["players"]:
+        begin_boss_round(room, now)
+    elif now >= room["boss_pick_until"]:
+        choose_boss(room, room["boss_id"], random.choice(tuple(BOSSES)))
+
+
+def add_public_bot(room):
+    used_spawns = {player["spawn_index"] for player in room["players"].values()}
+    spawn_index = next(index for index in range(MAX_PLAYERS) if index not in used_spawns)
+    used_names = {player["name"].casefold() for player in room["players"].values()}
+    name = next(f"Bot {index}" for index in range(1, MAX_PLAYERS + 1) if f"bot {index}" not in used_names)
+    bot_id = "bot-" + secrets.token_hex(8)
+    bot = new_player(bot_id, name, secrets.choice(tuple(SLIMES)), SPAWNS[spawn_index])
+    bot["bot"] = True
+    bot["spawn_index"] = spawn_index
+    if room["phase"] == "finished":
+        bot["hp"] = 0
+        bot["spectator"] = True
+    room["players"][bot_id] = bot
+
+
+def update_public_room(room, now):
+    humans = sum(not player.get("bot", False) for player in room["players"].values())
+    bots = [player for player in room["players"].values() if player.get("bot", False)]
+    if humans >= 4:
+        if room["many_humans_since"] is None:
+            room["many_humans_since"] = now
+    else:
+        room["many_humans_since"] = None
+
+    remove_bots = room["many_humans_since"] is not None and now - room["many_humans_since"] >= PUBLIC_BOT_REMOVAL_WAIT
+    if remove_bots:
+        for bot in bots:
+            del room["players"][bot["id"]]
+        room["bot_fill_since"] = None
+        if bots:
+            finish_if_one_left(room)
+    elif len(bots) < PUBLIC_BOTS:
+        if room["bot_fill_since"] is None:
+            room["bot_fill_since"] = now
+        elif now - room["bot_fill_since"] >= PUBLIC_BOT_WAIT:
+            for _ in range(min(PUBLIC_BOTS - len(bots), MAX_PLAYERS - len(room["players"]))):
+                add_public_bot(room)
+            room["bot_fill_since"] = None
+    else:
+        room["bot_fill_since"] = None
+
+    if room["phase"] == "waiting" and len(room["players"]) >= 2:
+        room["phase"] = "playing"
+    if room["phase"] == "finished":
+        if room["finished_since"] is None:
+            room["finished_since"] = now
+        elif now - room["finished_since"] >= PUBLIC_RESTART_WAIT:
+            restart_round(room)
+    else:
+        room["finished_since"] = None
+
+
+def bot_dodge_direction(room, bot, now):
+    threats = []
+    for ball in room["projectiles"]:
+        if is_ally(room, ball["owner"], ball["team"], bot):
+            continue
+        vx, vy = ball["dx"] * ball["speed"], ball["dy"] * ball["speed"]
+        speed_squared = vx * vx + vy * vy
+        if speed_squared == 0:
+            continue
+        dx, dy = bot["x"] - ball["x"], bot["y"] - ball["y"]
+        impact_time = (dx * vx + dy * vy) / speed_squared
+        if not 0 < impact_time <= 1:
+            continue
+        closest_x, closest_y = dx - vx * impact_time, dy - vy * impact_time
+        if math.hypot(closest_x, closest_y) > SLIME_RADIUS + ball.get("radius", BALL_RADIUS) + 10:
+            continue
+        speed = math.sqrt(speed_squared)
+        side_x, side_y = -vy / speed, vx / speed
+        if closest_x * side_x + closest_y * side_y < 0:
+            side_x, side_y = -side_x, -side_y
+        threats.append((impact_time, side_x, side_y))
+    if not threats:
+        return None
+
+    _, side_x, side_y = min(threats, key=lambda threat: threat[0])
+    start = (bot["x"], bot["y"])
+    choices = []
+    for direction_x, direction_y in ((side_x, side_y), (-side_x, -side_y)):
+        end = (
+            max(25, min(ARENA_WIDTH - 25, bot["x"] + direction_x * 60)),
+            max(25, min(ARENA_HEIGHT - 25, bot["y"] + direction_y * 60)),
+        )
+        distance = math.hypot(end[0] - start[0], end[1] - start[1])
+        if blocked_by_wall(room, bot["id"], start, end, SLIME_RADIUS, now, allow_escape=True, owner_team=bot["team"]):
+            distance = 0
+        choices.append((distance, direction_x, direction_y))
+    preferred, alternate = choices
+    choice = preferred if preferred[0] >= 40 or preferred[0] >= alternate[0] else alternate
+    return (choice[1], choice[2]) if choice[0] > 0 else None
+
+
+def update_bot(room, bot, now):
+    if room["phase"] != "playing" or bot["hp"] <= 0:
+        return
+    targets = [
+        player for player in room["players"].values()
+        if player["hp"] > 0 and not is_ally(room, bot["id"], bot["team"], player)
+    ]
+    if not targets:
+        bot["dx"] = bot["dy"] = 0
+        return
+    target = min(targets, key=lambda player: math.hypot(player["x"] - bot["x"], player["y"] - bot["y"]))
+    dx, dy = target["x"] - bot["x"], target["y"] - bot["y"]
+    distance = math.hypot(dx, dy)
+    if distance:
+        bot["facing_x"], bot["facing_y"] = dx / distance, dy / distance
+    melee_range = {"knight": 70, "tank": 55, "zone": 65}.get(bot["slime"])
+    desired_distance = melee_range - 10 if melee_range is not None else 180
+    dodge = bot_dodge_direction(room, bot, now)
+    if dodge is not None:
+        bot["dx"], bot["dy"] = dodge
+    else:
+        bot["dx"], bot["dy"] = (bot["facing_x"], bot["facing_y"]) if distance > desired_distance else (0, 0)
+    if distance <= (melee_range if melee_range is not None else 500):
+        attack(room, bot, now)
 
 
 async def websocket_handler(request):
@@ -571,6 +1035,7 @@ async def websocket_handler(request):
                 continue
 
             create = data.get("create") is True
+            quick_join = data.get("quickJoin") is True
             room_code = str(data.get("room", "")).strip().upper()
             slime_id = data.get("slime")
             if slime_id not in SLIMES:
@@ -582,8 +1047,26 @@ async def websocket_handler(request):
                 await send_error(ws, name_error)
                 continue
 
+            if quick_join:
+                match = next(
+                    ((code, candidate) for code, candidate in request.app["rooms"].items()
+                     if candidate.get("public") and len(candidate["players"]) < MAX_PLAYERS),
+                    None,
+                )
+                if match is None:
+                    create = True
+                else:
+                    room_code, room = match
+                    create = False
+
             if create:
-                team_count = data.get("teamCount", 0)
+                team_count = 0 if quick_join else data.get("teamCount", 0)
+                mode = "normal" if quick_join else data.get("mode", "normal")
+                if mode not in ("normal", "juggernaut"):
+                    await send_error(ws, "Choose a game mode that exists.")
+                    continue
+                if mode == "juggernaut":
+                    team_count = 0
                 if type(team_count) is not int or team_count not in (0, 2, 3, 4):
                     await send_error(ws, "Choose normal mode or 2, 3, or 4 teams.")
                     continue
@@ -595,19 +1078,25 @@ async def websocket_handler(request):
                     "projectiles": [],
                     "walls": [],
                     "zones": [],
+                    "hazards": [],
                     "phase": "waiting",
                     "winner": None,
+                    "mode": mode,
                     "teamCount": team_count,
                     "hostId": player_id,
+                    "public": quick_join,
+                    "many_humans_since": None,
+                    "bot_fill_since": None,
+                    "finished_since": None,
                 }
                 request.app["rooms"][room_code] = room
-            else:
+            elif not quick_join:
                 room = request.app["rooms"].get(room_code)
                 if room is None:
                     await send_error(ws, "Room not found. Check the code with your friend.")
                     room = None
                     continue
-            if len(room["players"]) >= MAX_PLAYERS:
+            if sum(not current.get("minion") for current in room["players"].values()) >= MAX_PLAYERS:
                 await send_error(ws, f"That room already has {MAX_PLAYERS} players.")
                 room = None
                 continue
@@ -629,11 +1118,16 @@ async def websocket_handler(request):
                 player["hp"] = 0
                 player["spectator"] = True
             player["spawn_index"] = spawn_index
+            player["base_slime"] = slime_id
             player["ws"] = ws
             room["players"][player_id] = player
-            await ws.send_str(json.dumps({"type": "joined", "room": room_code, "playerId": player_id}))
-            if room["teamCount"] == 0 and room["phase"] == "waiting" and len(room["players"]) >= 2:
+            if room["teamCount"] == 0 and room["mode"] != "juggernaut" and room["phase"] == "waiting" and len(room["players"]) >= 2:
                 room["phase"] = "playing"
+            if room["public"]:
+                update_public_room(room, time.monotonic())
+            await ws.send_str(json.dumps({
+                "type": "joined", "room": room_code, "playerId": player_id, "public": room["public"],
+            }))
             continue
 
         player = room["players"].get(player_id)
@@ -649,7 +1143,14 @@ async def websocket_handler(request):
             else:
                 player["team"] = team
         elif data.get("type") == "start":
-            if room["teamCount"] == 0 or room["phase"] != "waiting" or player_id != room["hostId"]:
+            if room["mode"] == "juggernaut":
+                if room["phase"] != "waiting" or player_id != room["hostId"]:
+                    await send_notice(ws, "Only the host can start a Juggernaut battle from the lobby.")
+                elif len(room["players"]) < 2:
+                    await send_notice(ws, "At least two players are needed to start.")
+                else:
+                    begin_boss_round(room, time.monotonic())
+            elif room["teamCount"] == 0 or room["phase"] != "waiting" or player_id != room["hostId"]:
                 await send_notice(ws, "Only the host can start a team battle from the lobby.")
             elif any(current["team"] is None for current in room["players"].values()):
                 await send_notice(ws, "Everyone needs to choose a team first.")
@@ -681,26 +1182,22 @@ async def websocket_handler(request):
             use_special(room, player, data.get("slot"), time.monotonic())
         elif data.get("type") == "release_charge":
             release_charge(room, player, time.monotonic())
+        elif data.get("type") == "boss_pick":
+            choose_boss(room, player_id, data.get("boss"))
         elif data.get("type") == "restart" and room["phase"] == "finished":
-            if room["teamCount"] and player_id != room["hostId"]:
+            if room["public"]:
+                await send_notice(ws, "The next public round starts automatically.")
+            elif room["mode"] == "juggernaut":
+                if player_id != room["hostId"]:
+                    await send_notice(ws, "Only the host can start the next Juggernaut round.")
+                elif len(room["players"]) >= 2:
+                    begin_boss_round(room, time.monotonic())
+                else:
+                    await send_notice(ws, "At least two players are needed for another battle.")
+            elif room["teamCount"] and player_id != room["hostId"]:
                 await send_notice(ws, "Only the host can set up the next team battle.")
             elif len(room["players"]) >= 2:
-                room["projectiles"] = []
-                room["walls"] = []
-                room["zones"] = []
-                room["winner"] = None
-                room["phase"] = "waiting" if room["teamCount"] else "playing"
-                for current in room["players"].values():
-                    ws_connection = current["ws"]
-                    team = current["team"]
-                    current.update(new_player(
-                        current["id"],
-                        current["name"],
-                        current["slime"],
-                        SPAWNS[current["spawn_index"]],
-                    ))
-                    current["ws"] = ws_connection
-                    current["team"] = team
+                restart_round(room)
             else:
                 await send_notice(ws, "At least two players are needed for another battle.")
 
@@ -714,10 +1211,13 @@ async def websocket_handler(request):
                     await task
                 except asyncio.CancelledError:
                     pass
-        if player_id == room["hostId"] and room["players"]:
-            room["hostId"] = next(iter(room["players"]))
+        humans = [current for current in room["players"].values() if not current.get("bot", False)]
+        if player_id == room["hostId"] and humans:
+            room["hostId"] = humans[0]["id"]
+        if room["public"] and humans:
+            update_public_room(room, time.monotonic())
         finish_if_one_left(room)
-        if not room["players"]:
+        if not humans:
             for room_code, current_room in list(request.app["rooms"].items()):
                 if current_room is room:
                     del request.app["rooms"][room_code]
@@ -733,15 +1233,39 @@ async def game_loop(app):
         previous = now
 
         for room in list(app["rooms"].values()):
+            if room.get("public"):
+                update_public_room(room, now)
+            update_boss_pick(room, now)
             room["walls"] = [wall for wall in room["walls"] if wall["until"] > now]
             if room["phase"] in ("waiting", "playing"):
                 for player in room["players"].values():
                     if player["hp"] <= 0:
                         continue
+                    if player.get("bot"):
+                        update_bot(room, player, now)
+                        if room["phase"] == "finished":
+                            break
+                    if room["phase"] == "playing" and player["fly_until"] > now:
+                        fly_step(room, player, now, delta)
+                        if room["phase"] == "finished":
+                            break
+                        continue
                     speed = player_speed(player, now)
-                    move_player(room, player, player["dx"] * speed * delta, player["dy"] * speed * delta, now)
+                    if room["phase"] == "playing" and player["dash_until"] > now:
+                        dx, dy = player["dash_x"], player["dash_y"]
+                        speed *= 3
+                    else:
+                        dx, dy = player["dx"], player["dy"]
+                    move_player(room, player, dx * speed * delta, dy * speed * delta, now)
                     if room["phase"] == "finished":
                         break
+
+            if room["phase"] == "playing":
+                for player in room["players"].values():
+                    if player["slime"] in FOLLOWING_SLASHERS and player["slash_until"] > now:
+                        update_slash(room, player, now)
+                    update_laser(room, player, now)
+                update_hazards(room, now)
 
             if room["phase"] == "playing":
                 update_zones(room, now)
@@ -758,23 +1282,34 @@ async def game_loop(app):
                     ball["y"] += ball["dy"] * ball["speed"] * delta
                     if blocked_by_wall(room, ball["owner"], start, (ball["x"], ball["y"]), ball.get("radius", BALL_RADIUS), now, owner_team=ball["team"]):
                         continue
-                    hit = None
+                    pierce = ball.get("pierce", False)
+                    hits = []
                     for target in room["players"].values():
                         if is_ally(room, ball["owner"], ball["team"], target) or target["hp"] <= 0:
                             continue
+                        if pierce and target["id"] in ball["hit_ids"]:
+                            continue
                         hit_radius = 27 if ball.get("radius", BALL_RADIUS) == BALL_RADIUS else SLIME_RADIUS + ball["radius"]
+                        if target.get("minion"):
+                            hit_radius -= 8
+                        hit_radius += body_radius(target) - SLIME_RADIUS
                         if math.hypot(target["x"] - ball["x"], target["y"] - ball["y"]) <= hit_radius:
-                            hit = target
-                            break
-                    if hit is not None:
+                            hits.append(target)
+                            if not pierce:
+                                break
+                    for hit in hits:
                         damage_player(hit, ball["damage"], now, -ball["dx"], -ball["dy"])
                         if ball["slow"] > 0 and hit["hp"] > 0:
                             hit["slow_until"] = now + ball["slow"]
-                    elif 0 <= ball["x"] <= ARENA_WIDTH and 0 <= ball["y"] <= ARENA_HEIGHT:
+                        if pierce:
+                            ball["hit_ids"].add(hit["id"])
+                    if (not hits or pierce) and 0 <= ball["x"] <= ARENA_WIDTH and 0 <= ball["y"] <= ARENA_HEIGHT:
                         remaining.append(ball)
                 room["projectiles"] = remaining
                 finish_if_one_left(room)
 
+            for minion_id in [key for key, other in room["players"].items() if other.get("minion") and other["hp"] <= 0]:
+                del room["players"][minion_id]
             await broadcast(room)
         await asyncio.sleep(max(0, TICK_INTERVAL - (time.monotonic() - now)))
 

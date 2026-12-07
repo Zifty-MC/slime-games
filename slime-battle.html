@@ -105,7 +105,7 @@
       text-align: center;
     }
 
-    #game-panel[hidden], #restart-button[hidden], .team-controls[hidden], #start-button[hidden] {
+    #game-panel[hidden], #restart-button[hidden], .team-controls[hidden], #start-button[hidden], #special-three[hidden], #team-label[hidden], #team-choice[hidden] {
       display: none;
     }
   </style>
@@ -119,7 +119,7 @@
     <div class="slime-choices">
       <article class="slime-choice selected" data-choice="bubble">
         <h3>🫧 Bubblegum</h3>
-        <p>Special 1: Shield yourself for 3 seconds.</p>
+        <p>Special 1: Shield yourself for 3 seconds. Cooldown: 14 seconds.</p>
         <p>Special 2: Splash nearby slimes for 15 damage.</p>
         <button type="button" data-pick="bubble">Choose Bubblegum</button>
       </article>
@@ -137,9 +137,9 @@
       </article>
       <article class="slime-choice" data-choice="knight">
         <h3>⚔️ Knight Slime</h3>
-        <p>Attack: swing a sword in front of you for 7 damage.</p>
-        <p>Special 1: Shoot an arrow for 10 damage.</p>
-        <p>Special 2: Block 70% of damage from the direction you're facing for 2 seconds. It keeps facing that direction until it expires.</p>
+        <p>Attack: swing a sword in front of you for 9 damage. It follows you during the swing.</p>
+        <p>Special 1: Dash forward at 3 times normal speed for 2 seconds without dealing damage. Cooldown: 5 seconds.</p>
+        <p>Special 2: Block 70% of damage from the direction you're facing for 6 seconds. It keeps facing that direction until it expires.</p>
         <button type="button" data-pick="knight">Choose Knight Slime</button>
       </article>
       <article class="slime-choice" data-choice="master">
@@ -170,27 +170,43 @@
     <p class="help">Use 2–16 letters, numbers, spaces, hyphens, or underscores. Leave it blank for a default name. Don't use your real name or personal information. The English-language filter can miss inappropriate names or block safe ones.</p>
 
     <div class="room-controls">
+      <button id="quick-join-button" type="button">Quick Join (public match)</button>
+    </div>
+    <p class="help">Public matches are free-for-all. Two bots with random slimes join after 5 seconds and leave after 4 or more people have been present for 20 seconds. They use basic attacks and try to dodge slime balls. Late joiners play next round.</p>
+    <div class="room-controls">
       <label for="room-mode">New room mode:</label>
       <select id="room-mode">
         <option value="0">Normal (free for all)</option>
         <option value="2">2 teams</option>
         <option value="3">3 teams</option>
         <option value="4">4 teams</option>
+        <option value="juggernaut">Juggernaut (one boss vs everyone)</option>
       </select>
       <button id="create-button" type="button">Create a room</button>
       <input id="room-code" maxlength="6" placeholder="Room code" aria-label="Room code">
       <button id="join-button" type="button">Join a room</button>
     </div>
-    <p class="status" id="lobby-status" aria-live="polite">Choose a slime, then create or join a room.</p>
+    <details class="help">
+      <summary>How does Juggernaut mode work?</summary>
+      <p>Each round, a different player becomes the boss, and everyone else teams up against them. The boss chooses one of two forms:</p>
+      <p><strong>Juggernaut (400 health)</strong> — Fly (Q): charge forward very fast with poor turning; anything hit takes 30 damage; 10s cooldown. Shockwave Punch (E): a 30-damage punch that sends a shockwave forward for 15 damage. Laser Eyes (R): lasers fire forward for 3 seconds, 10 damage per second to anyone in them, and they turn with you.</p>
+      <p><strong>King (500 health)</strong> — Minion Summon (Q): 2 small slimes with 25 health that shoot 20-damage pellets every second. Sword Rain (E): a red circle flashes, then 10 swords fall for 25–30 damage each. Judgement of the King (R): arrows, spears and sword slams all go off at once.</p>
+      <p>The host starts the battle from the lobby. Everyone gets a different turn as boss before it repeats.</p>
+    </details>
+    <p class="status" id="lobby-status" aria-live="polite">Choose a slime, then quick join or create or join a private room.</p>
   </section>
 
   <section class="panel" id="game-panel" hidden>
     <h2 id="room-title">Room</h2>
     <p class="status" id="game-status" aria-live="polite">Waiting for players...</p>
     <div class="team-controls" id="team-controls" hidden>
-      <label for="team-choice">Your team:</label>
+      <label for="team-choice" id="team-label">Your team:</label>
       <select id="team-choice" aria-label="Your team"></select>
       <button id="start-button" type="button" hidden>Start battle</button>
+    </div>
+    <div class="team-controls" id="boss-controls" hidden>
+      <button type="button" data-boss="juggernaut">Become the Juggernaut (400 HP)</button>
+      <button type="button" data-boss="king">Become the King (500 HP)</button>
     </div>
     <p class="help" id="team-roster"></p>
     <p class="status" id="game-notice" aria-live="polite"></p>
@@ -198,10 +214,11 @@
     <div class="battle-controls">
       <button id="special-one" type="button" disabled>Special 1</button>
       <button id="special-two" type="button" disabled>Special 2</button>
+      <button id="special-three" type="button" disabled hidden>Special 3</button>
       <button id="restart-button" type="button" hidden>Play again</button>
     </div>
     <p class="help" id="attack-cooldown">Attack (Space): Ready</p>
-    <p class="help">Move with WASD or arrow keys. Press Space to attack: slime balls and Tank's punch deal 5 damage, Knight Slime's sword deals 7, and Zone's nearby attack deals 3. Your last movement sets your direction. Special moves have a cooldown.</p>
+    <p class="help">Move with WASD or arrow keys. Press Space to attack: slime balls and Tank's punch deal 5 damage, Knight Slime's sword deals 9, and Zone's nearby attack deals 3. Your last movement sets your direction. Special moves have a cooldown: Q is Special 1, E is Special 2, and bosses in Juggernaut mode also have R for Special 3.</p>
   </section>
 
   <script>
@@ -209,10 +226,13 @@
       bubble: { name: "Bubblegum", color: "#e879d8", specials: ["Shield", "Splash"] },
       ember: { name: "Ember", color: "#f07842", specials: ["Hot Shot", "Fire Ring"] },
       frost: { name: "Frostbite", color: "#56aee8", specials: ["Ice Ball", "Heal"] },
-      knight: { name: "Knight Slime", color: "#8f8dad", specials: ["Bow Shot", "Knight Shield"] },
+      knight: { name: "Knight Slime", color: "#8f8dad", specials: ["Dash", "Knight Shield"] },
       master: { name: "Slime Ball Master", color: "#55bd85", specials: ["Rapid Fire", "Charged Ball"] },
       zone: { name: "Zone", color: "#a265d6", specials: ["Wall", "Damage Zone"] },
       tank: { name: "Tank", color: "#b0804d", specials: ["Ram"] },
+      juggernaut: { name: "Juggernaut", color: "#c4453f", specials: ["Fly", "Shockwave Punch", "Laser Eyes"] },
+      king: { name: "King", color: "#d4a72c", specials: ["Minion Summon", "Sword Rain", "Judgement of the King"] },
+      minion: { name: "Minion", color: "#9bbf3a", specials: [] },
     };
 
     const lobby = document.querySelector("#lobby");
@@ -232,6 +252,9 @@
     const context = canvas.getContext("2d");
     const specialOneButton = document.querySelector("#special-one");
     const specialTwoButton = document.querySelector("#special-two");
+    const specialThreeButton = document.querySelector("#special-three");
+    const bossControls = document.querySelector("#boss-controls");
+    const teamLabel = document.querySelector("#team-label");
     const attackCooldown = document.querySelector("#attack-cooldown");
     const restartButton = document.querySelector("#restart-button");
     const choiceButtons = document.querySelectorAll("[data-pick]");
@@ -266,7 +289,7 @@
       }
     }
 
-    function connect(createRoom, roomCode) {
+    function connect(createRoom, roomCode, quickJoin) {
       if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
         return;
       }
@@ -287,10 +310,12 @@
         send({
           type: "join",
           create: createRoom,
+          quickJoin: quickJoin === true,
           room: roomCode,
           slime: chosenSlime,
           name: playerNameInput.value,
-          teamCount: Number(roomMode.value),
+          teamCount: roomMode.value === "juggernaut" ? 0 : Number(roomMode.value),
+          mode: roomMode.value === "juggernaut" ? "juggernaut" : "normal",
         });
       });
 
@@ -311,7 +336,7 @@
           playerId = data.playerId;
           lobby.hidden = true;
           gamePanel.hidden = false;
-          roomTitle.textContent = "Room code: " + data.room;
+          roomTitle.textContent = (data.public ? "Public match — room code: " : "Room code: ") + data.room;
         }
         if (data.type === "state") {
           updateDisplayedPlayers(data, performance.now());
@@ -325,13 +350,17 @@
         if (connectionError) {
           return;
         }
-        if (!gameState || gameState.phase !== "finished") {
+        if (!gameState || gameState.phase !== "finished" || gameState.public) {
           lobby.hidden = false;
           gamePanel.hidden = true;
           lobbyStatus.textContent = "Disconnected. Check that the host is running the game server, then try again.";
         }
       });
     }
+
+    document.querySelector("#quick-join-button").addEventListener("click", function () {
+      connect(false, "", true);
+    });
 
     document.querySelector("#create-button").addEventListener("click", function () {
       connect(true, "");
@@ -355,14 +384,25 @@
         return player.hp > 0;
       }).length;
       const teamMode = gameState.teamCount > 0;
+      const juggernaut = gameState.mode === "juggernaut";
       const isHost = gameState.hostId === playerId;
-      restartButton.hidden = gameState.phase !== "finished" || (teamMode && !isHost);
+      restartButton.hidden = gameState.public || gameState.phase !== "finished" || ((teamMode || juggernaut) && !isHost);
+      const boss = juggernaut ? gameState.players.find(function (player) { return player.id === gameState.bossId; }) : null;
       if (gameState.phase === "waiting") {
-        gameStatus.textContent = teamMode ?
+        gameStatus.textContent = juggernaut ?
+          "Juggernaut mode: each round a random player becomes the boss. The host can start when at least two players are here (" + gameState.players.length + "/" + gameState.maxPlayers + ")." :
+          teamMode ?
           "Choose teams. The host can start when everyone has picked and at least two teams are represented." :
           "Waiting for another player (" + gameState.players.length + "/" + gameState.maxPlayers + "). You can move around!";
+      } else if (gameState.phase === "boss_pick") {
+        gameStatus.textContent = (boss ? boss.name : "Someone") + " is the boss this round and is choosing a form (" +
+          gameState.bossPickSeconds + "s). Everyone else: get ready to fight together!";
       } else if (gameState.phase === "finished") {
-        gameStatus.textContent = gameState.winner + " wins! Slimes still standing: " + aliveCount + ".";
+        gameStatus.textContent = gameState.winner + (gameState.winner === "Heroes" ? " win!" : " wins!") +
+          " Slimes still standing: " + aliveCount + ".";
+        if (gameState.public) gameStatus.textContent += " Next round starts automatically in 5 seconds.";
+      } else if (juggernaut && boss) {
+        gameStatus.textContent = "Boss battle! " + boss.name + " the " + slimeInfo[boss.slime].name + " has " + Math.ceil(boss.hp) + " health.";
       } else {
         gameStatus.textContent = "Battle on! " + aliveCount + " slime(s) remain.";
       }
@@ -370,9 +410,17 @@
       const myPlayer = gameState.players.find(function (player) {
         return player.id === playerId;
       });
-      teamControls.hidden = !teamMode;
-      startButton.hidden = !teamMode || !isHost || gameState.phase !== "waiting";
-      if (teamMode && myPlayer) {
+      bossControls.hidden = !(juggernaut && gameState.phase === "boss_pick" && gameState.bossId === playerId);
+      teamControls.hidden = !(teamMode || juggernaut);
+      teamLabel.hidden = !teamMode;
+      teamChoice.hidden = !teamMode;
+      startButton.hidden = !(teamMode || juggernaut) || !isHost || gameState.phase !== "waiting";
+      if (juggernaut) {
+        startButton.disabled = gameState.players.length < 2;
+        teamRoster.textContent = boss ? "Boss: " + boss.name + " | Heroes: " + gameState.players.filter(function (player) {
+          return player.id !== boss.id;
+        }).map(function (player) { return player.name; }).join(", ") : "";
+      } else if (teamMode && myPlayer) {
         if (teamChoice.options.length !== gameState.teamCount + 1) {
           teamChoice.replaceChildren(new Option("Choose a team", ""));
           for (let team = 1; team <= gameState.teamCount; team++) {
@@ -411,6 +459,11 @@
         }
         specialOneButton.disabled = unavailable || myPlayer.specialCooldowns[0] > 0;
         specialTwoButton.disabled = specialTwoButton.hidden || unavailable || myPlayer.specialCooldowns[1] > 0 || healUsedUp;
+        specialThreeButton.hidden = info.specials.length < 3;
+        if (!specialThreeButton.hidden) {
+          specialThreeButton.textContent = info.specials[2] + " (R): " + cooldownLabel(myPlayer.specialCooldowns[2]);
+          specialThreeButton.disabled = unavailable || myPlayer.specialCooldowns[2] > 0;
+        }
       }
     }
 
@@ -489,15 +542,61 @@
         context.lineCap = "butt";
       });
 
+      (gameState.hazards || []).forEach(function (hazard) {
+        context.save();
+        if (hazard.kind === "warn" || (hazard.kind === "slam" && !hazard.landed)) {
+          const flash = 0.5 + 0.5 * Math.sin(hazard.progress * Math.PI * (hazard.kind === "warn" ? 10 : 6));
+          context.globalAlpha = 0.15 + 0.3 * flash;
+          context.fillStyle = "#e03b3b";
+          context.beginPath();
+          context.arc(hazard.x, hazard.y, hazard.radius, 0, Math.PI * 2);
+          context.fill();
+          context.globalAlpha = 0.9;
+          context.strokeStyle = "#b71c1c";
+          context.lineWidth = 4;
+          context.stroke();
+        } else if (hazard.kind === "slam") {
+          context.globalAlpha = 1 - hazard.progress;
+          context.fillStyle = "#ffb347";
+          context.strokeStyle = "#8a5a2b";
+          context.lineWidth = 6;
+          context.beginPath();
+          context.arc(hazard.x, hazard.y, hazard.radius * (0.6 + 0.4 * hazard.progress), 0, Math.PI * 2);
+          context.fill();
+          context.stroke();
+          context.fillStyle = "#9aa4b5";
+          context.fillRect(hazard.x - 5, hazard.y - 45, 10, 60);
+        } else if (hazard.kind === "sword") {
+          const drop = hazard.landed ? 0 : 240 * (1 - hazard.progress);
+          context.globalAlpha = hazard.landed ? 1 - hazard.progress : 1;
+          context.strokeStyle = "#e03b3b";
+          context.lineWidth = 3;
+          context.beginPath();
+          context.arc(hazard.x, hazard.y, hazard.radius, 0, Math.PI * 2);
+          context.stroke();
+          context.fillStyle = "#c5cbd6";
+          context.beginPath();
+          context.moveTo(hazard.x, hazard.y - drop);
+          context.lineTo(hazard.x - 6, hazard.y - drop - 36);
+          context.lineTo(hazard.x + 6, hazard.y - drop - 36);
+          context.closePath();
+          context.fill();
+          context.fillStyle = "#8a5a2b";
+          context.fillRect(hazard.x - 12, hazard.y - drop - 40, 24, 5);
+          context.fillRect(hazard.x - 3, hazard.y - drop - 58, 6, 18);
+        }
+        context.restore();
+      });
+
       gameState.players.forEach(function (player) {
         const effect = player.effect;
         if (!effect) return;
         const progress = effect.progress;
-        const radius = (effect.kind === "zone-hit" ? 65 : effect.kind === "splash" ? 105 : 115) * (0.25 + 0.75 * progress);
+        const radius = ({ "zone-hit": 65, splash: 105, punch: 75 }[effect.kind] || 115) * (0.25 + 0.75 * progress);
         context.save();
         context.globalAlpha = 1 - progress;
-        context.strokeStyle = effect.kind === "zone-hit" ? "#8b44c1" : effect.kind === "splash" ? "#ef72d7" : "#f36a24";
-        context.fillStyle = effect.kind === "zone-hit" ? "#d9b5f2" : effect.kind === "splash" ? "#ffd0f4" : "#ffbc42";
+        context.strokeStyle = { "zone-hit": "#8b44c1", splash: "#ef72d7", punch: "#c4453f" }[effect.kind] || "#f36a24";
+        context.fillStyle = { "zone-hit": "#d9b5f2", splash: "#ffd0f4", punch: "#ffb3a8" }[effect.kind] || "#ffbc42";
         context.lineWidth = effect.kind === "splash" ? 5 : 8;
         context.beginPath();
         context.arc(effect.x, effect.y, radius, 0, Math.PI * 2);
@@ -525,6 +624,27 @@
           context.arc(ball.x + ball.dx * 10, ball.y + ball.dy * 10, 4, 0, Math.PI * 2);
           context.fillStyle = "#233047";
           context.fill();
+        } else if (ball.kind === "spear") {
+          context.strokeStyle = ball.color;
+          context.lineWidth = 4;
+          context.moveTo(ball.x - ball.dx * 26, ball.y - ball.dy * 26);
+          context.lineTo(ball.x + ball.dx * 18, ball.y + ball.dy * 18);
+          context.stroke();
+          context.beginPath();
+          context.fillStyle = "#c5cbd6";
+          context.moveTo(ball.x + ball.dx * 30, ball.y + ball.dy * 30);
+          context.lineTo(ball.x + ball.dx * 16 - ball.dy * 6, ball.y + ball.dy * 16 + ball.dx * 6);
+          context.lineTo(ball.x + ball.dx * 16 + ball.dy * 6, ball.y + ball.dy * 16 - ball.dx * 6);
+          context.closePath();
+          context.fill();
+        } else if (ball.kind === "shockwave") {
+          const angle = Math.atan2(ball.dy, ball.dx);
+          context.strokeStyle = ball.color;
+          context.lineWidth = 8;
+          context.globalAlpha = 0.8;
+          context.arc(ball.x, ball.y, ball.radius, angle - Math.PI / 2.2, angle + Math.PI / 2.2);
+          context.stroke();
+          context.globalAlpha = 1;
         } else {
           context.fillStyle = ball.color;
           context.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
@@ -547,23 +667,76 @@
           context.fill();
           context.globalAlpha = 1;
         }
+        const bodyRadius = player.isMinion ? 14 : player.slime === "juggernaut" ? 44 : 22;
+        if (player.flying) {
+          context.strokeStyle = "#ff9f43";
+          context.lineWidth = 8;
+          context.globalAlpha = 0.5;
+          context.beginPath();
+          context.moveTo(x, y);
+          context.lineTo(x - player.facing_x * 70, y - player.facing_y * 70);
+          context.stroke();
+          context.globalAlpha = 1;
+        }
         context.beginPath();
         context.fillStyle = info.color;
-        context.arc(x, y, 22, 0, Math.PI * 2);
+        context.arc(x, y, bodyRadius, 0, Math.PI * 2);
         context.fill();
 
         context.fillStyle = "#233047";
         context.beginPath();
-        context.arc(x - 7, y - 3, 2.5, 0, Math.PI * 2);
-        context.arc(x + 7, y - 3, 2.5, 0, Math.PI * 2);
+        context.arc(x - 7 * bodyRadius / 22, y - 3, 2.5, 0, Math.PI * 2);
+        context.arc(x + 7 * bodyRadius / 22, y - 3, 2.5, 0, Math.PI * 2);
         context.fill();
-        context.fillText(player.name + (player.team === null ? "" : " (Team " + player.team + ")"), x - 35, y - 31);
+        if (player.slime === "king") {
+          context.fillStyle = "#ffd84a";
+          context.beginPath();
+          context.moveTo(x - 14, y - 18);
+          context.lineTo(x - 14, y - 32);
+          context.lineTo(x - 7, y - 24);
+          context.lineTo(x, y - 34);
+          context.lineTo(x + 7, y - 24);
+          context.lineTo(x + 14, y - 32);
+          context.lineTo(x + 14, y - 18);
+          context.closePath();
+          context.fill();
+        } else if (player.slime === "juggernaut") {
+          context.strokeStyle = "#233047";
+          context.lineWidth = 3;
+          context.beginPath();
+          context.moveTo(x - 24, y - 22);
+          context.lineTo(x - 6, y - 12);
+          context.moveTo(x + 24, y - 22);
+          context.lineTo(x + 6, y - 12);
+          context.stroke();
+        }
+        if (player.laser) {
+          const angle = Math.atan2(player.facing_y, player.facing_x);
+          [-7, 7].forEach(function (side) {
+            const startX = x - Math.sin(angle) * side;
+            const startY = y - 3 + Math.cos(angle) * side;
+            context.strokeStyle = "#ff2d2d";
+            context.lineWidth = 5;
+            context.globalAlpha = 0.85;
+            context.beginPath();
+            context.moveTo(startX, startY);
+            context.lineTo(startX + Math.cos(angle) * 900, startY + Math.sin(angle) * 900);
+            context.stroke();
+            context.strokeStyle = "#ffffff";
+            context.lineWidth = 1.5;
+            context.stroke();
+          });
+          context.globalAlpha = 1;
+        }
+        context.fillStyle = "#233047";
+        context.fillText(player.name + (player.isBot && !player.isMinion ? " (Bot)" : "") +
+          (player.team === null || gameState.teamCount === 0 ? "" : " (Team " + player.team + ")"), x - 35, y - 31 - (bodyRadius - 22));
 
         if (player.team !== null) {
           context.beginPath();
           context.strokeStyle = teamColors[player.team - 1];
           context.lineWidth = 3;
-          context.arc(x, y, 25, 0, Math.PI * 2);
+          context.arc(x, y, bodyRadius + 3, 0, Math.PI * 2);
           context.stroke();
         }
 
@@ -634,6 +807,11 @@
       send({ type: "release_charge" });
     }
 
+    function activeSlime() {
+      const me = gameState && gameState.players.find(function (player) { return player.id === playerId; });
+      return me ? me.slime : chosenSlime;
+    }
+
     document.addEventListener("keydown", function (event) {
       if (gamePanel.hidden) return;
       if (event.target.tagName === "SELECT") return;
@@ -647,15 +825,16 @@
       }
       if (event.code === "Space" && !event.repeat) send({ type: "attack" });
       if (event.code === "KeyQ" && !event.repeat) send({ type: "special", slot: 1 });
+      if (event.code === "KeyR" && !event.repeat) send({ type: "special", slot: 3 });
       if (event.code === "KeyE" && !event.repeat) {
-        if (chosenSlime === "master") startCharge();
-        else if (chosenSlime !== "tank") send({ type: "special", slot: 2 });
+        if (activeSlime() === "master") startCharge();
+        else if (activeSlime() !== "tank") send({ type: "special", slot: 2 });
       }
     });
 
     document.addEventListener("keyup", function (event) {
       pressedKeys.delete(event.code);
-      if (event.code === "KeyE" && chosenSlime === "master") stopCharge();
+      if (event.code === "KeyE" && activeSlime() === "master") stopCharge();
       if (!gamePanel.hidden && movementKeys.includes(event.code)) {
         const movement = getMovement();
         send({ type: "move", dx: movement.dx, dy: movement.dy });
@@ -680,22 +859,32 @@
     });
 
     specialTwoButton.addEventListener("click", function () {
-      if (chosenSlime !== "master") send({ type: "special", slot: 2 });
+      if (activeSlime() !== "master") send({ type: "special", slot: 2 });
+    });
+
+    specialThreeButton.addEventListener("click", function () {
+      send({ type: "special", slot: 3 });
+    });
+
+    document.querySelectorAll("[data-boss]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        send({ type: "boss_pick", boss: button.dataset.boss });
+      });
     });
 
     specialTwoButton.addEventListener("pointerdown", function (event) {
-      if (chosenSlime !== "master" || event.button !== 0) return;
+      if (activeSlime() !== "master" || event.button !== 0) return;
       event.preventDefault();
       specialTwoButton.setPointerCapture(event.pointerId);
       startCharge();
     });
 
     specialTwoButton.addEventListener("pointerup", function () {
-      if (chosenSlime === "master") stopCharge();
+      if (activeSlime() === "master") stopCharge();
     });
 
     specialTwoButton.addEventListener("pointercancel", function () {
-      if (chosenSlime === "master") stopCharge();
+      if (activeSlime() === "master") stopCharge();
     });
 
     restartButton.addEventListener("click", function () {
