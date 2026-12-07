@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import math
 import os
 import re
@@ -12,6 +13,7 @@ from aiohttp import WSMsgType, web
 from better_profanity import profanity
 
 
+logger = logging.getLogger(__name__)
 ARENA_WIDTH = 800
 ARENA_HEIGHT = 500
 SPAWNS = [
@@ -27,6 +29,8 @@ SLIME_RADIUS = 22
 BALL_RADIUS = 8
 ZONE_RADIUS = 100
 WALL_HALF_THICKNESS = 3
+WALL_CHARGES = 2
+TICK_INTERVAL = 1 / 30
 SLIMES = {
     "bubble": {"name": "Bubblegum", "color": "#e879d8", "specials": ["Shield", "Splash"]},
     "ember": {"name": "Ember", "color": "#f07842", "specials": ["Hot Shot", "Fire Ring"]},
@@ -90,6 +94,7 @@ def new_player(player_id, name, slime_id, spawn):
         "attack_ready": 0,
         "special_ready": [0, 0],
         "heals_used": 0,
+        "wall_charges": WALL_CHARGES,
         "effect": None,
         "charge_started": None,
         "rapid_remaining": 0,
@@ -98,6 +103,17 @@ def new_player(player_id, name, slime_id, spawn):
         "ram_hits": set(),
         "ws": None,
     }
+
+
+def available_wall_charges(player, now):
+    if player["wall_charges"] == 0 and player["special_ready"][0] <= now:
+        return WALL_CHARGES
+    return player["wall_charges"]
+
+
+def cooldown_view(ready, now):
+    remaining = max(0, ready - now)
+    return max(0.01, round(remaining, 2)) if remaining else 0
 
 
 def player_view(player, now):
@@ -113,26 +129,27 @@ def player_view(player, now):
         "team": player["team"],
         "spectator": player["spectator"],
         "shielded": player["shield_until"] > now,
-        "shield_x": player["shield_x"],
-        "shield_y": player["shield_y"],
+        "shield_x": round(player["shield_x"], 3),
+        "shield_y": round(player["shield_y"], 3),
         "slashing": player["slash_until"] > now,
         "ramming": player["ram_until"] > now and player["hp"] > 0,
-        "slash_x": player["slash_x"],
-        "slash_y": player["slash_y"],
-        "facing_x": player["facing_x"],
-        "facing_y": player["facing_y"],
+        "slash_x": round(player["slash_x"], 3),
+        "slash_y": round(player["slash_y"], 3),
+        "facing_x": round(player["facing_x"], 3),
+        "facing_y": round(player["facing_y"], 3),
         "chargeProgress": (
-            min(1, max(0, (now - player["charge_started"]) / CHARGE_TIME))
+            round(min(1, max(0, (now - player["charge_started"]) / CHARGE_TIME)), 3)
             if player["charge_started"] is not None and player["hp"] > 0 else None
         ),
-        "attackCooldown": max(0, player["attack_ready"] - now),
-        "specialCooldowns": [max(0, ready - now) for ready in player["special_ready"]],
+        "attackCooldown": cooldown_view(player["attack_ready"], now),
+        "specialCooldowns": [cooldown_view(ready, now) for ready in player["special_ready"]],
         "healsLeft": HEAL_LIMIT - player["heals_used"],
+        "wallCharges": available_wall_charges(player, now),
         "effect": {
             "kind": effect["kind"],
-            "x": effect["x"],
-            "y": effect["y"],
-            "progress": 1 - (effect["until"] - now) / EFFECT_DURATION,
+            "x": round(effect["x"], 1),
+            "y": round(effect["y"], 1),
+            "progress": round(1 - (effect["until"] - now) / EFFECT_DURATION, 3),
         } if effect and effect["until"] > now else None,
     }
 
@@ -148,11 +165,11 @@ def room_state(room):
         "hostId": room.get("hostId"),
         "players": [player_view(player, now) for player in room["players"].values()],
         "walls": [
-            {key: wall[key] for key in ("x1", "y1", "x2", "y2")}
+            {key: round(wall[key], 1) for key in ("x1", "y1", "x2", "y2")}
             for wall in room.get("walls", []) if wall["until"] > now
         ],
         "zones": [
-            {"x": zone["x"], "y": zone["y"], "radius": ZONE_RADIUS}
+            {"x": round(zone["x"], 1), "y": round(zone["y"], 1), "radius": ZONE_RADIUS}
             for zone in room.get("zones", []) if zone["until"] > now
         ],
         "projectiles": [
@@ -161,9 +178,9 @@ def room_state(room):
                 "y": round(ball["y"], 1),
                 "color": ball["color"],
                 "kind": ball.get("kind", "ball"),
-                "dx": ball["dx"],
-                "dy": ball["dy"],
-                "radius": ball.get("radius", BALL_RADIUS),
+                "dx": round(ball["dx"], 3),
+                "dy": round(ball["dy"], 3),
+                "radius": round(ball.get("radius", BALL_RADIUS), 1),
             }
             for ball in room["projectiles"]
         ],
@@ -178,20 +195,35 @@ async def send_notice(ws, message):
     await ws.send_str(json.dumps({"type": "notice", "message": message}))
 
 
+async def send_latest_states(player):
+    ws = player["ws"]
+    while player.get("pending_state") is not None and not ws.closed:
+        message = player["pending_state"]
+        player["pending_state"] = None
+        try:
+            await ws.send_str(message)
+        except (ConnectionResetError, RuntimeError) as error:
+            logger.warning("Could not send game state to player %s: %s", player["id"], error)
+            await ws.close()
+            return
+
+
 async def broadcast(room):
-    message = json.dumps(room_state(room))
+    message = json.dumps(room_state(room), separators=(",", ":"))
     for player in list(room["players"].values()):
         ws = player["ws"]
         if ws is not None and not ws.closed:
-            try:
-                await ws.send_str(message)
-            except (ConnectionResetError, RuntimeError):
-                continue
+            player["pending_state"] = message
+            task = player.get("state_send_task")
+            if task is None or task.done():
+                player["state_send_task"] = asyncio.create_task(send_latest_states(player))
 
 
 def damage_player(player, damage, now, source_x, source_y):
     if player["hp"] <= 0:
         return
+    if player["slime"] == "tank" and player["ram_until"] > now:
+        damage *= 2
     if player["shield_until"] > now:
         if player["slime"] == "bubble":
             return
@@ -305,7 +337,7 @@ def use_special(room, player, slot, now):
             "dy": player["facing_y"],
             "owner": player["id"],
             "team": player["team"],
-            "damage": 20,
+            "damage": 10,
             "speed": 350,
             "color": "#ff7a32",
             "slow": 0,
@@ -316,6 +348,7 @@ def use_special(room, player, slot, now):
             distance = math.hypot(target["x"] - player["x"], target["y"] - player["y"])
             if not is_ally(room, player["id"], player["team"], target) and distance <= 115:
                 damage_player(target, 15, now, player["x"] - target["x"], player["y"] - target["y"])
+        cooldown = 12
     elif slime_id == "frost" and slot == 1:
         room["projectiles"].append({
             "x": player["x"],
@@ -368,7 +401,8 @@ def use_special(room, player, slot, now):
             "x2": x + perpendicular_x, "y2": y + perpendicular_y,
             "until": now + 3,
         })
-        cooldown = 12
+        player["wall_charges"] = available_wall_charges(player, now) - 1
+        cooldown = 12 if player["wall_charges"] == 0 else 0
     elif slime_id == "zone" and slot == 2:
         room["zones"].append({
             "owner": player["id"], "team": player["team"], "x": player["x"], "y": player["y"],
@@ -377,6 +411,7 @@ def use_special(room, player, slot, now):
     elif slime_id == "tank" and slot == 1:
         player["ram_until"] = now + 3
         player["ram_hits"].clear()
+        cooldown = 15
 
     player["special_ready"][slot - 1] = now + cooldown
     finish_if_one_left(room)
@@ -459,6 +494,16 @@ def move_player(room, player, dx, dy, now):
             player[axis] = value
 
     end_position = (player["x"], player["y"])
+    for other in room["players"].values():
+        if player["id"] in other["ram_hits"] and math.hypot(
+            player["x"] - other["x"], player["y"] - other["y"]
+        ) > SLIME_RADIUS * 2:
+            other["ram_hits"].discard(player["id"])
+
+    player["ram_hits"].intersection_update(
+        target["id"] for target in room["players"].values()
+        if math.hypot(start_position[0] - target["x"], start_position[1] - target["y"]) <= SLIME_RADIUS * 2
+    )
     if room["phase"] != "playing" or player["hp"] <= 0 or player["ram_until"] <= now or start_position == end_position:
         return
     dx, dy = end_position[0] - start_position[0], end_position[1] - start_position[1]
@@ -470,11 +515,17 @@ def move_player(room, player, dx, dy, now):
         if towards > 0 and point_segment_distance(target_position, start_position, end_position) <= SLIME_RADIUS * 2:
             player["ram_hits"].add(target["id"])
             damage_player(target, 10, now, start_position[0] - target["x"], start_position[1] - target["y"])
+    player["ram_hits"].intersection_update(
+        target["id"] for target in room["players"].values()
+        if math.hypot(end_position[0] - target["x"], end_position[1] - target["y"]) <= SLIME_RADIUS * 2
+    )
     finish_if_one_left(room)
 
 
 def player_speed(player, now):
     speed = 80 if player["slow_until"] > now else 160
+    if player["slime"] == "tank":
+        speed *= 0.75
     return speed * 2 if player["ram_until"] > now else speed
 
 
@@ -490,7 +541,7 @@ def update_zones(room, now):
             inside.add(player["id"])
             next_damage = zone["next_damage"].setdefault(player["id"], now + 0.5)
             if now >= next_damage:
-                damage_player(player, 2, now, zone["x"] - player["x"], zone["y"] - player["y"])
+                damage_player(player, 5, now, zone["x"] - player["x"], zone["y"] - player["y"])
                 zone["next_damage"][player["id"]] = now + 0.5
         zone["next_damage"] = {key: value for key, value in zone["next_damage"].items() if key in inside}
     finish_if_one_left(room)
@@ -654,7 +705,15 @@ async def websocket_handler(request):
                 await send_notice(ws, "At least two players are needed for another battle.")
 
     if room is not None:
-        room["players"].pop(player_id, None)
+        player = room["players"].pop(player_id, None)
+        if player is not None:
+            task = player.get("state_send_task")
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         if player_id == room["hostId"] and room["players"]:
             room["hostId"] = next(iter(room["players"]))
         finish_if_one_left(room)
@@ -717,7 +776,7 @@ async def game_loop(app):
                 finish_if_one_left(room)
 
             await broadcast(room)
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(max(0, TICK_INTERVAL - (time.monotonic() - now)))
 
 
 async def start_background_tasks(app):

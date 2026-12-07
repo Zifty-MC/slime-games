@@ -1,13 +1,98 @@
 import asyncio
+import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp.test_utils import TestClient, TestServer
 
 from slime_battle_server import (
-    attack, blocked_by_wall, create_app, damage_player, finish_if_one_left, move_player, new_player, player_speed,
+    attack, blocked_by_wall, broadcast, create_app, damage_player, finish_if_one_left, game_loop, move_player, new_player, player_speed,
     release_charge, room_state, update_rapid_fire, update_zones, use_special, validate_player_name,
 )
+
+
+class NetworkUpdateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_player_does_not_hold_up_other_players_or_rooms(self):
+        slow_started = asyncio.Event()
+        release_slow = asyncio.Event()
+
+        async def slow_send(_message):
+            slow_started.set()
+            await release_slow.wait()
+
+        slow = new_player("slow", "Slow", "bubble", (100, 100))
+        fast = new_player("fast", "Fast", "bubble", (200, 100))
+        other = new_player("other", "Other", "bubble", (300, 100))
+        slow["ws"] = Mock(closed=False, send_str=AsyncMock(side_effect=slow_send))
+        fast["ws"] = Mock(closed=False, send_str=AsyncMock())
+        other["ws"] = Mock(closed=False, send_str=AsyncMock())
+        room = {"phase": "waiting", "winner": None, "players": {"slow": slow, "fast": fast}, "projectiles": []}
+        other_room = {"phase": "waiting", "winner": None, "players": {"other": other}, "projectiles": []}
+        try:
+            await asyncio.wait_for(broadcast(room), 0.1)
+            await asyncio.wait_for(slow_started.wait(), 0.1)
+            await asyncio.wait_for(broadcast(other_room), 0.1)
+            await asyncio.sleep(0)
+            self.assertEqual(fast["ws"].send_str.await_count, 1)
+            self.assertEqual(other["ws"].send_str.await_count, 1)
+            for position in (110, 120, 130):
+                slow["x"] = position
+                await broadcast(room)
+            release_slow.set()
+            await asyncio.wait_for(slow["state_send_task"], 0.1)
+            sent = slow["ws"].send_str.await_args_list
+            self.assertEqual(len(sent), 2)
+            self.assertEqual(json.loads(sent[-1].args[0])["players"][0]["x"], 130)
+        finally:
+            release_slow.set()
+            for player in (slow, fast, other):
+                task = player.get("state_send_task")
+                if task:
+                    await task
+
+    async def test_thirty_hz_tick_accounts_for_work_time(self):
+        sleeps = []
+
+        async def fake_sleep(delay):
+            sleeps.append(delay)
+            if len(sleeps) == 2:
+                raise asyncio.CancelledError
+
+        with patch("slime_battle_server.time.monotonic", side_effect=[0, 0, 0.01, 0.04, 0.09]), \
+                patch("slime_battle_server.asyncio.sleep", side_effect=fake_sleep):
+            with self.assertRaises(asyncio.CancelledError):
+                await game_loop({"rooms": {}})
+        self.assertAlmostEqual(sleeps[0], 1 / 30 - 0.01)
+        self.assertEqual(sleeps[1], 0)
+
+    async def test_state_packet_is_compact_and_cooldowns_stay_positive(self):
+        player = new_player("player", "Slime", "master", (100, 100))
+        player["ws"] = Mock(closed=False, send_str=AsyncMock())
+        player["facing_x"] = 0.7071067811865475
+        player["facing_y"] = 0.7071067811865475
+        player["attack_ready"] = 100.001
+        player["special_ready"] = [101.123456789, 102.123456789]
+        player["charge_started"] = 99.123456789
+        room = {"phase": "playing", "winner": None, "players": {"player": player}, "projectiles": []}
+
+        with patch("slime_battle_server.time.monotonic", return_value=100):
+            await broadcast(room)
+        await player["state_send_task"]
+        message = player["ws"].send_str.call_args.args[0]
+        state = json.loads(message)
+        view = state["players"][0]
+        self.assertEqual(view["attackCooldown"], 0.01)
+        self.assertEqual(view["facing_x"], 0.707)
+        self.assertEqual(view["chargeProgress"], 0.438)
+        legacy = json.loads(message)
+        legacy_view = legacy["players"][0]
+        legacy_view.update({
+            "facing_x": player["facing_x"], "facing_y": player["facing_y"],
+            "attackCooldown": player["attack_ready"] - 100,
+            "specialCooldowns": [ready - 100 for ready in player["special_ready"]],
+            "chargeProgress": (100 - player["charge_started"]) / 2,
+        })
+        self.assertLess(len(message.encode()), len(json.dumps(legacy).encode()) * 0.8)
 
 
 class PlayerNameTests(unittest.TestCase):
@@ -128,9 +213,23 @@ class SpecialMoveTests(unittest.TestCase):
                     view = room_state(self.room)["players"][0]
                 self.assertEqual((view["effect"]["kind"], view["effect"]["x"]), (kind, 100))
                 self.assertAlmostEqual(view["effect"]["progress"], 0.5)
-                self.assertAlmostEqual(view["specialCooldowns"][1], 7.7)
+                expected_cooldown = 11.7 if slime == "ember" else 7.7
+                self.assertAlmostEqual(view["specialCooldowns"][1], expected_cooldown)
                 with patch("slime_battle_server.time.monotonic", return_value=100.7):
                     self.assertIsNone(room_state(self.room)["players"][0]["effect"])
+
+    def test_ember_fireball_damage_and_fire_ring_cooldown(self):
+        ember = new_player("ember", "Ember", "ember", (100, 100))
+        self.room["players"]["ember"] = ember
+        use_special(self.room, ember, 1, 100)
+        self.assertEqual(self.room["projectiles"][0]["damage"], 10)
+        self.assertEqual(ember["special_ready"][0], 108)
+        use_special(self.room, ember, 2, 100)
+        self.assertEqual(self.target["hp"], 85)
+        use_special(self.room, ember, 2, 111.99)
+        self.assertEqual(self.target["hp"], 85)
+        use_special(self.room, ember, 2, 112)
+        self.assertEqual(self.target["hp"], 70)
 
 
 class SlimeBallMasterTests(unittest.TestCase):
@@ -218,9 +317,7 @@ class ZoneSlimeTests(unittest.TestCase):
         use_special(self.room, self.zone, 1, 100)
         wall = self.room["walls"][0]
         self.assertEqual((wall["x1"], wall["y1"], wall["x2"], wall["y2"]), (150, 40, 150, 160))
-        self.assertEqual(self.zone["special_ready"][0], 112)
-        use_special(self.room, self.zone, 1, 101)
-        self.assertEqual(len(self.room["walls"]), 1)
+        self.assertEqual(self.zone["wall_charges"], 1)
 
         self.target["x"] = 200
         move_player(self.room, self.target, -60, 0, 101)
@@ -235,9 +332,27 @@ class ZoneSlimeTests(unittest.TestCase):
         self.assertEqual(self.target["x"], 120)
 
         self.zone["facing_x"], self.zone["facing_y"] = 0, -1
-        use_special(self.room, self.zone, 1, 112)
+        use_special(self.room, self.zone, 1, 101)
         wall = self.room["walls"][1]
         self.assertEqual((wall["x1"], wall["y1"], wall["x2"], wall["y2"]), (40, 50, 160, 50))
+
+    def test_two_walls_recharge_together_after_second_placement(self):
+        use_special(self.room, self.zone, 1, 100)
+        with patch("slime_battle_server.time.monotonic", return_value=101):
+            view = room_state(self.room)["players"][0]
+        self.assertEqual((view["wallCharges"], view["specialCooldowns"][0]), (1, 0))
+        use_special(self.room, self.zone, 1, 105)
+        use_special(self.room, self.zone, 1, 116.99)
+        self.assertEqual(len(self.room["walls"]), 2)
+        with patch("slime_battle_server.time.monotonic", return_value=116):
+            view = room_state(self.room)["players"][0]
+        self.assertEqual((view["wallCharges"], view["specialCooldowns"][0]), (0, 1))
+        with patch("slime_battle_server.time.monotonic", return_value=117):
+            view = room_state(self.room)["players"][0]
+        self.assertEqual((view["wallCharges"], view["specialCooldowns"][0]), (2, 0))
+        use_special(self.room, self.zone, 1, 117)
+        self.assertEqual(len(self.room["walls"]), 3)
+        self.assertEqual(self.zone["wall_charges"], 1)
 
     def test_damage_zone_ticks_each_player_and_resets_after_leaving(self):
         use_special(self.room, self.zone, 2, 100)
@@ -246,18 +361,18 @@ class ZoneSlimeTests(unittest.TestCase):
         self.assertEqual(self.target["hp"], 100)
         update_zones(self.room, 100.5)
         update_zones(self.room, 101)
-        self.assertEqual(self.target["hp"], 96)
+        self.assertEqual(self.target["hp"], 90)
         self.assertEqual(self.zone["hp"], 100)
         self.target["x"] = 201
         update_zones(self.room, 101.1)
         update_zones(self.room, 102)
-        self.assertEqual(self.target["hp"], 96)
+        self.assertEqual(self.target["hp"], 90)
         self.target["x"] = 150
         update_zones(self.room, 102)
         update_zones(self.room, 102.5)
-        self.assertEqual(self.target["hp"], 94)
+        self.assertEqual(self.target["hp"], 85)
         update_zones(self.room, 105)
-        self.assertEqual(self.target["hp"], 94)
+        self.assertEqual(self.target["hp"], 85)
         self.assertEqual(self.room["zones"], [])
 
 
@@ -296,7 +411,7 @@ class TeamCombatTests(unittest.TestCase):
         update_zones(self.room, 100)
         update_zones(self.room, 100.5)
         self.assertEqual(self.ally["hp"], 100)
-        self.assertEqual(self.enemy["hp"], 98)
+        self.assertEqual(self.enemy["hp"], 95)
         self.assertFalse(blocked_by_wall(self.room, "ally", (200, 100), (100, 100), 8, 101, owner_team=1))
         self.assertTrue(blocked_by_wall(self.room, "enemy", (200, 100), (100, 100), 8, 101, owner_team=2))
 
@@ -335,18 +450,19 @@ class TankTests(unittest.TestCase):
         attack(self.room, self.tank, 100.1)
         self.assertEqual(self.enemy["hp"], 95)
 
-    def test_ram_speed_duration_team_and_once_per_opponent(self):
+    def test_ram_speed_duration_team_and_cooldown(self):
         second_enemy = new_player("second", "Second", "ember", (185, 100))
         second_enemy["team"] = 2
         self.room["players"]["second"] = second_enemy
         use_special(self.room, self.tank, 2, 100)
         self.assertEqual(self.tank["special_ready"][1], 0)
         use_special(self.room, self.tank, 1, 100)
-        self.assertEqual((self.tank["ram_until"], self.tank["special_ready"][0]), (103, 108))
-        self.assertEqual(player_speed(self.tank, 102.99), 320)
-        self.assertEqual(player_speed(self.tank, 103), 160)
+        self.assertEqual((self.tank["ram_until"], self.tank["special_ready"][0]), (103, 115))
+        self.assertEqual(player_speed(self.tank, 102.99), 240)
+        self.assertEqual(player_speed(self.tank, 103), 120)
         self.tank["slow_until"] = 101
-        self.assertEqual(player_speed(self.tank, 100.5), 160)
+        self.assertEqual(player_speed(self.tank, 100.5), 120)
+        self.assertEqual(player_speed(self.tank, 103), 120)
         move_player(self.room, self.tank, 0, 0, 100.1)
         self.assertEqual(self.enemy["hp"], 100)
         move_player(self.room, self.tank, 30, 0, 100.2)
@@ -361,10 +477,36 @@ class TankTests(unittest.TestCase):
         self.tank["x"] = 100
         move_player(self.room, self.tank, 30, 0, 103)
         self.assertEqual(self.enemy["hp"], 90)
-        use_special(self.room, self.tank, 1, 108)
+        use_special(self.room, self.tank, 1, 114.9)
+        self.assertEqual(self.tank["ram_until"], 103)
+        use_special(self.room, self.tank, 1, 115)
         self.tank["x"] = 100
-        move_player(self.room, self.tank, 30, 0, 108.1)
+        move_player(self.room, self.tank, 30, 0, 115.1)
         self.assertEqual(self.enemy["hp"], 80)
+
+    def test_ram_hits_again_only_after_separation(self):
+        use_special(self.room, self.tank, 1, 100)
+        move_player(self.room, self.tank, 30, 0, 100.1)
+        move_player(self.room, self.tank, 5, 0, 100.2)
+        self.assertEqual(self.enemy["hp"], 90)
+        move_player(self.room, self.tank, -30, 0, 100.3)
+        move_player(self.room, self.tank, 20, 0, 100.4)
+        self.assertEqual(self.enemy["hp"], 80)
+        move_player(self.room, self.enemy, 100, 0, 100.5)
+        move_player(self.room, self.enemy, -100, 0, 100.6)
+        move_player(self.room, self.tank, 5, 0, 100.7)
+        self.assertEqual(self.enemy["hp"], 70)
+        self.assertEqual(self.ally["hp"], 100)
+
+    def test_tank_takes_double_damage_only_during_ram(self):
+        damage_player(self.tank, 5, 99, -1, 0)
+        use_special(self.room, self.tank, 1, 100)
+        damage_player(self.tank, 5, 100, -1, 0)
+        damage_player(self.tank, 5, 102.99, -1, 0)
+        damage_player(self.tank, 5, 103, -1, 0)
+        self.assertEqual(self.tank["hp"], 170)
+        damage_player(self.ally, 5, 101, -1, 0)
+        self.assertEqual(self.ally["hp"], 95)
 
     def test_ram_respects_shields_and_does_not_hit_without_moving_towards_target(self):
         self.enemy["slime"] = "knight"
@@ -406,6 +548,52 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
                 message = await connection.receive_json()
                 if message.get("type") == "state" and predicate(message):
                     return message
+
+    async def test_state_updates_stay_within_each_room(self):
+        first, created_a = await self.join(create=True, name="Alpha")
+        second, joined_a = await self.join(room=created_a["room"], name="Bravo")
+        third, created_b = await self.join(create=True, name="Charlie")
+        fourth, joined_b = await self.join(room=created_b["room"], name="Delta")
+        for connection, expected in (
+            (first, {created_a["playerId"], joined_a["playerId"]}),
+            (second, {created_a["playerId"], joined_a["playerId"]}),
+            (third, {created_b["playerId"], joined_b["playerId"]}),
+            (fourth, {created_b["playerId"], joined_b["playerId"]}),
+        ):
+            await self.wait_for_state(connection, lambda state: len(state["players"]) == 2)
+            for _ in range(3):
+                state = await self.wait_for_state(connection, lambda value: True)
+                self.assertEqual({player["id"] for player in state["players"]}, expected)
+
+    async def test_disconnect_cancels_stalled_state_sender(self):
+        connection, created = await self.join(create=True)
+        player = self.app["rooms"][created["room"]]["players"][created["playerId"]]
+        started = asyncio.Event()
+
+        async def stalled_send(_message):
+            started.set()
+            await asyncio.Event().wait()
+
+        with patch.object(player["ws"], "send_str", side_effect=stalled_send):
+            await asyncio.wait_for(started.wait(), 1)
+            task = player["state_send_task"]
+            await connection.close()
+            async with asyncio.timeout(1):
+                while created["room"] in self.app["rooms"]:
+                    await asyncio.sleep(0.01)
+            self.assertTrue(task.cancelled())
+
+    async def test_ember_hot_shot_deals_ten_damage(self):
+        first, created = await self.join(create=True, slime="ember")
+        _, joined = await self.join(room=created["room"])
+        room = self.app["rooms"][created["room"]]
+        room["players"][joined["playerId"]]["x"] = 180
+        room["players"][joined["playerId"]]["y"] = 100
+        await first.send_json({"type": "special", "slot": 1})
+        state = await self.wait_for_state(
+            first, lambda value: len(value["players"]) >= 2 and value["players"][1]["hp"] < 100
+        )
+        self.assertEqual(state["players"][1]["hp"], 90)
 
     async def test_twelve_players_join_and_restart_thirteenth_is_rejected(self):
         first, created = await self.join(create=True)
@@ -508,12 +696,30 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
         await first.send_json({"type": "special", "slot": 2})
         state = await self.wait_for_state(other, lambda value: len(value["walls"]) == 1 and len(value["zones"]) == 1)
         self.assertEqual(state["zones"][0]["radius"], 100)
-        state = await self.wait_for_state(other, lambda value: value["players"][1]["hp"] == 95)
+        state = await self.wait_for_state(other, lambda value: value["players"][1]["hp"] == 92)
         self.assertEqual(state["players"][0]["hp"], 100)
         room["phase"] = "finished"
         await first.send_json({"type": "restart"})
         state = await self.wait_for_state(other, lambda value: value["phase"] == "playing" and not value["walls"] and not value["zones"])
         self.assertTrue(all(player["hp"] == 100 for player in state["players"]))
+
+    async def test_zone_wall_charges_are_broadcast_and_reset(self):
+        first, created = await self.join(create=True, slime="zone")
+        await self.join(room=created["room"])
+        await first.send_json({"type": "special", "slot": 1})
+        state = await self.wait_for_state(first, lambda value: value["players"][0]["wallCharges"] == 1)
+        self.assertEqual(len(state["walls"]), 1)
+        self.assertEqual(state["players"][0]["specialCooldowns"][0], 0)
+        await first.send_json({"type": "special", "slot": 1})
+        state = await self.wait_for_state(first, lambda value: value["players"][0]["wallCharges"] == 0)
+        self.assertEqual(len(state["walls"]), 2)
+        self.assertGreater(state["players"][0]["specialCooldowns"][0], 0)
+        room = self.app["rooms"][created["room"]]
+        room["phase"] = "finished"
+        await first.send_json({"type": "restart"})
+        state = await self.wait_for_state(first, lambda value: value["phase"] == "playing" and not value["walls"])
+        self.assertEqual(state["players"][0]["wallCharges"], 2)
+        self.assertEqual(state["players"][0]["specialCooldowns"][0], 0)
 
     async def test_wall_stops_enemy_projectiles_until_it_expires(self):
         first, created = await self.join(create=True, slime="zone")
