@@ -1327,7 +1327,10 @@ async def cleanup_background_tasks(app):
 
 
 async def index_handler(_request):
-    return web.FileResponse(Path(__file__).with_name("slime-battle.html"))
+    return web.FileResponse(
+        Path(__file__).with_name("slime-battle.html"),
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 def create_app():
