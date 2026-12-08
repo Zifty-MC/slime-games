@@ -87,7 +87,7 @@
     canvas {
       display: block;
       width: 100%;
-      max-width: 800px;
+      max-width: 900px;
       height: auto;
       margin: 0 auto;
       border: 2px solid #c8d1e5;
@@ -138,7 +138,7 @@
       <article class="slime-choice" data-choice="knight">
         <h3>⚔️ Knight Slime</h3>
         <p>Attack: swing a sword in front of you for 9 damage. It follows you during the swing.</p>
-        <p>Special 1: Dash forward at 3 times normal speed for 2 seconds without dealing damage. Cooldown: 5 seconds.</p>
+        <p>Special 1: Dash forward at 3 times normal speed for 1 second without dealing damage. Cooldown: 5 seconds.</p>
         <p>Special 2: Block 70% of damage from the direction you're facing for 6 seconds. It keeps facing that direction until it expires.</p>
         <button type="button" data-pick="knight">Choose Knight Slime</button>
       </article>
@@ -172,9 +172,9 @@
     <div class="room-controls">
       <button id="quick-join-button" type="button">Quick Join (public match)</button>
     </div>
-    <p class="help">Public matches are free-for-all. Two bots with random slimes join after 5 seconds and leave after 4 or more people have been present for 20 seconds. They use basic attacks and try to dodge slime balls. Late joiners play next round.</p>
+    <p class="help">Quick Join uses the game mode selected below (normal, teams, or Juggernaut) and matches you with others in that same mode. Teams are picked for you, and the next round starts automatically. Two bots with random slimes join after 5 seconds and leave after 4 or more people have been present for 20 seconds. Bots never become the Juggernaut boss. Late joiners play next round.</p>
     <div class="room-controls">
-      <label for="room-mode">New room mode:</label>
+      <label for="room-mode">Game mode:</label>
       <select id="room-mode">
         <option value="0">Normal (free for all)</option>
         <option value="2">2 teams</option>
@@ -210,6 +210,11 @@
     </div>
     <p class="help" id="team-roster"></p>
     <p class="status" id="game-notice" aria-live="polite"></p>
+    <div class="team-controls" id="profile-controls" hidden>
+      <label>Next round slime: <select id="profile-slime"></select></label>
+      <label>Name: <input id="profile-name" type="text" maxlength="16"></label>
+      <button id="profile-save" type="button">Save changes</button>
+    </div>
     <canvas id="arena" width="800" height="500" tabindex="0" aria-label="Slime battle arena"></canvas>
     <div class="battle-controls">
       <button id="special-one" type="button" disabled>Special 1</button>
@@ -257,6 +262,10 @@
     const teamLabel = document.querySelector("#team-label");
     const attackCooldown = document.querySelector("#attack-cooldown");
     const restartButton = document.querySelector("#restart-button");
+    const profileControls = document.querySelector("#profile-controls");
+    const profileSlime = document.querySelector("#profile-slime");
+    const profileName = document.querySelector("#profile-name");
+    const profileSave = document.querySelector("#profile-save");
     const choiceButtons = document.querySelectorAll("[data-pick]");
 
     let chosenSlime = "bubble";
@@ -386,7 +395,19 @@
       const teamMode = gameState.teamCount > 0;
       const juggernaut = gameState.mode === "juggernaut";
       const isHost = gameState.hostId === playerId;
-      restartButton.hidden = gameState.public || gameState.phase !== "finished" || ((teamMode || juggernaut) && !isHost);
+      const voters = gameState.restartVoters || [];
+      const iVoted = voters.indexOf(playerId) !== -1;
+      restartButton.hidden = gameState.public || gameState.phase !== "finished";
+      restartButton.disabled = iVoted;
+      restartButton.textContent = (iVoted ? "Waiting for others" : "Play again") +
+        " (" + voters.length + "/" + gameState.restartNeeded + " needed)";
+      const showProfile = !gameState.public && (gameState.phase === "waiting" || gameState.phase === "finished");
+      if (showProfile && profileControls.hidden) {
+        const me = gameState.players.find(function (player) { return player.id === playerId; });
+        profileSlime.value = chosenSlime;
+        profileName.value = me ? me.name : "";
+      }
+      profileControls.hidden = !showProfile;
       const boss = juggernaut ? gameState.players.find(function (player) { return player.id === gameState.bossId; }) : null;
       if (gameState.phase === "waiting") {
         gameStatus.textContent = juggernaut ?
@@ -414,7 +435,7 @@
       teamControls.hidden = !(teamMode || juggernaut);
       teamLabel.hidden = !teamMode;
       teamChoice.hidden = !teamMode;
-      startButton.hidden = !(teamMode || juggernaut) || !isHost || gameState.phase !== "waiting";
+      startButton.hidden = !(teamMode || juggernaut) || !isHost || gameState.phase !== "waiting" || gameState.public;
       if (juggernaut) {
         startButton.disabled = gameState.players.length < 2;
         teamRoster.textContent = boss ? "Boss: " + boss.name + " | Heroes: " + gameState.players.filter(function (player) {
@@ -428,7 +449,7 @@
           }
         }
         teamChoice.value = myPlayer.team === null ? "" : String(myPlayer.team);
-        teamChoice.disabled = gameState.phase === "playing" && !myPlayer.spectator;
+        teamChoice.disabled = gameState.public || (gameState.phase === "playing" && !myPlayer.spectator);
         teamRoster.textContent = gameState.players.map(function (player) {
           return player.name + ": " + (player.team === null ? "No team" : "Team " + player.team) +
             (player.spectator ? " (watching)" : "");
@@ -513,6 +534,12 @@
     }
 
     function drawArena(now) {
+      const arenaWidth = (gameState && gameState.arenaWidth) || 800;
+      const arenaHeight = (gameState && gameState.arenaHeight) || 500;
+      if (canvas.width !== arenaWidth || canvas.height !== arenaHeight) {
+        canvas.width = arenaWidth;
+        canvas.height = arenaHeight;
+      }
       context.clearRect(0, 0, canvas.width, canvas.height);
       context.fillStyle = "#eaf5e9";
       context.fillRect(0, 0, canvas.width, canvas.height);
@@ -889,7 +916,15 @@
 
     restartButton.addEventListener("click", function () {
       send({ type: "restart" });
-      restartButton.hidden = true;
+    });
+
+    choiceButtons.forEach(function (button) {
+      profileSlime.add(new Option(slimeInfo[button.dataset.pick].name, button.dataset.pick));
+    });
+
+    profileSave.addEventListener("click", function () {
+      chosenSlime = profileSlime.value;
+      send({ type: "profile", slime: profileSlime.value, name: profileName.value });
     });
 
     function animate(now) {

@@ -8,6 +8,15 @@ from unittest.mock import AsyncMock, Mock, patch
 from aiohttp.test_utils import TestClient, TestServer
 
 from slime_battle_server import (
+    add_public_bot,
+    pick_public_team,
+    update_public_room,
+    check_restart_votes,
+    restart_round,
+    update_profile,
+    votes_needed,
+    arena_size,
+    spawn_point,
     add_public_bot, attack, begin_boss_round, blocked_by_wall, broadcast, choose_boss, create_app, damage_player,
     finish_if_one_left, fly_step, game_loop, move_player, new_player, player_speed,
     release_charge, room_state, update_boss_pick, update_bot, update_hazards, update_laser, update_public_room,
@@ -43,7 +52,7 @@ class NetworkUpdateTests(unittest.IsolatedAsyncioTestCase):
         }
         use_special(room, knight, 1, 100)
         knight["dx"] = -1
-        for now, expected_dx in ((101.99, 48), (102, -16)):
+        for now, expected_dx in ((100.99, 48), (101, -16)):
             with self.subTest(now=now), \
                     patch("slime_battle_server.time.monotonic", side_effect=[now - 0.1, now, now]), \
                     patch("slime_battle_server.move_player") as move, \
@@ -412,12 +421,12 @@ class KnightSlimeTests(unittest.TestCase):
         use_special(self.room, self.knight, 1, 10)
         self.assertEqual(self.room["projectiles"], [])
         self.assertEqual((self.knight["dash_x"], self.knight["dash_y"]), (0, -1))
-        self.assertEqual((self.knight["dash_until"], self.knight["special_ready"][0]), (12, 15))
+        self.assertEqual((self.knight["dash_until"], self.knight["special_ready"][0]), (11, 15))
         self.knight["facing_x"], self.knight["facing_y"] = 1, 0
         use_special(self.room, self.knight, 1, 14.99)
-        self.assertEqual((self.knight["dash_until"], self.knight["dash_x"]), (12, 0))
+        self.assertEqual((self.knight["dash_until"], self.knight["dash_x"]), (11, 0))
         use_special(self.room, self.knight, 1, 15)
-        self.assertEqual((self.knight["dash_until"], self.knight["dash_x"]), (17, 1))
+        self.assertEqual((self.knight["dash_until"], self.knight["dash_x"]), (16, 1))
 
     def test_shield_blocks_only_front_damage_for_six_seconds(self):
         use_special(self.room, self.knight, 2, 10)
@@ -1006,6 +1015,7 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
         room = self.app["rooms"][room_code]
         room["phase"] = "finished"
         await self.wait_for_state(first, lambda value: value["phase"] == "finished")
+        room["restart_votes"] = {pid for pid in list(room["players"])[1:7]}
         await first.send_json({"type": "restart"})
         restarted = await self.wait_for_state(
             first, lambda value: value["phase"] == "playing" and len(value["players"]) == 12
@@ -1017,6 +1027,7 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
         await self.wait_for_state(first, lambda value: len(value["players"]) == 11)
         room["phase"] = "finished"
         await self.wait_for_state(first, lambda value: value["phase"] == "finished")
+        room["restart_votes"] = {pid for pid in list(room["players"])[1:6]}
         await first.send_json({"type": "restart"})
         await self.wait_for_state(first, lambda value: value["phase"] == "playing")
         _, replacement = await self.join(room=room_code)
@@ -1143,6 +1154,7 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((view["hp"], view["spectator"], state["phase"]), (0, True, "playing"))
         room["phase"] = "finished"
         await first.send_json({"type": "restart"})
+        await late.send_json({"type": "restart"})
         state = await self.wait_for_state(late, lambda value: value["phase"] == "playing" and all(player["hp"] == 100 for player in value["players"]))
         self.assertFalse(next(player for player in state["players"] if player["id"] == joined["playerId"])["spectator"])
 
@@ -1157,6 +1169,7 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((state["phase"], state["winner"]), ("finished", "Slime 1"))
         self.assertTrue(next(player for player in state["players"] if player["id"] == joined["playerId"])["spectator"])
         await first.send_json({"type": "restart"})
+        await late.send_json({"type": "restart"})
         state = await self.wait_for_state(late, lambda value: value["phase"] == "playing")
         self.assertEqual(next(player for player in state["players"] if player["id"] == joined["playerId"])["hp"], 100)
 
@@ -1181,6 +1194,7 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
         room["players"][joined["playerId"]]["hp"] = 0
         state = await self.wait_for_state(host, lambda value: value["phase"] == "finished")
         self.assertEqual(state["winner"], "Team 1")
+        await other.send_json({"type": "restart"})
         await host.send_json({"type": "restart"})
         state = await self.wait_for_state(host, lambda value: value["phase"] == "waiting")
         self.assertEqual([p["team"] for p in state["players"]], [1, 2, 4])
@@ -1256,6 +1270,67 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class JuggernautTests(unittest.IsolatedAsyncioTestCase):
+    def make_voting_room(self, humans):
+        players = {}
+        for index in range(humans):
+            player = new_player(f"p{index}", f"P{index}", "bubble", (100 + index * 50, 100))
+            player.update({"spawn_index": index, "base_slime": "bubble", "ws": None, "team": None})
+            players[player["id"]] = player
+        return {
+            "phase": "finished", "mode": "normal", "teamCount": 0, "winner": "P0", "public": False,
+            "players": players, "projectiles": [], "walls": [], "zones": [], "restart_votes": set(),
+        }
+
+    def test_public_rooms_follow_selected_mode(self):
+        team_room = self.make_voting_room(2)
+        team_room.update({"phase": "waiting", "teamCount": 2, "public": True, "many_humans_since": None,
+                          "bot_fill_since": None, "finished_since": None})
+        for index, player in enumerate(team_room["players"].values()):
+            player["team"] = pick_public_team(team_room, player)
+        self.assertEqual({p["team"] for p in team_room["players"].values()}, {1, 2})
+        update_public_room(team_room, 0)
+        self.assertEqual(team_room["phase"], "playing")
+
+        boss_room = self.make_voting_room(2)
+        boss_room.update({"phase": "waiting", "mode": "juggernaut", "public": True, "many_humans_since": None,
+                          "bot_fill_since": None, "finished_since": None, "hazards": []})
+        add_public_bot(boss_room)
+        update_public_room(boss_room, 0)
+        self.assertEqual(boss_room["phase"], "boss_pick")
+        self.assertFalse(boss_room["players"][boss_room["boss_id"]].get("bot"))
+
+    def test_play_again_needs_half_of_players(self):
+        room = self.make_voting_room(5)
+        self.assertEqual(votes_needed(room), 3)
+        room["restart_votes"] = {"p0", "p1"}
+        self.assertFalse(check_restart_votes(room, 0))
+        room["restart_votes"].add("p2")
+        self.assertTrue(check_restart_votes(room, 0))
+        self.assertEqual((room["phase"], room["restart_votes"]), ("playing", set()))
+
+    def test_leaving_players_votes_are_ignored_and_leaving_can_reach_half(self):
+        room = self.make_voting_room(4)
+        room["restart_votes"] = {"p0", "gone"}
+        self.assertFalse(check_restart_votes(room, 0))
+        del room["players"]["p3"], room["players"]["p2"]
+        self.assertTrue(check_restart_votes(room, 0))
+
+    def test_profile_change_applies_to_next_round_and_checks_names(self):
+        room = self.make_voting_room(2)
+        player = room["players"]["p0"]
+        self.assertIsNone(update_profile(room, player, {"slime": "tank", "name": "Newname"}))
+        self.assertEqual((player["name"], player["slime"]), ("Newname", "bubble"))
+        self.assertIn("already", update_profile(room, player, {"name": "p1"}))
+        self.assertIn("inappropriate", update_profile(room, player, {"name": "d_a_m_n"}))
+        restart_round(room)
+        self.assertEqual((player["slime"], player["hp"]), ("tank", 200))
+        self.assertIn("between rounds", update_profile(room, player, {"slime": "ember"}))
+
+    def test_boss_arena_is_bigger_than_normal(self):
+        self.assertEqual(arena_size({"mode": "juggernaut"}), (1200, 750))
+        self.assertEqual(arena_size({"mode": "normal"}), (800, 500))
+        self.assertEqual(spawn_point({"mode": "juggernaut"}, 1), (1050, 150))
+
     def make_player(self, player_id, slime, position, team, index):
         player = new_player(player_id, player_id.title(), slime, position)
         player.update({"team": team, "spawn_index": index, "base_slime": slime})

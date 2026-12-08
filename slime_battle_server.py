@@ -23,6 +23,21 @@ SPAWNS = [
     (500, 250), (700, 250), (300, 400), (500, 400),
 ]
 MAX_PLAYERS = len(SPAWNS)
+BOSS_ARENA_SCALE = 1.5
+
+
+def arena_scale(room):
+    return BOSS_ARENA_SCALE if room.get("mode") == "juggernaut" else 1
+
+
+def arena_size(room):
+    scale = arena_scale(room)
+    return ARENA_WIDTH * scale, ARENA_HEIGHT * scale
+
+
+def spawn_point(room, index):
+    scale = arena_scale(room)
+    return SPAWNS[index][0] * scale, SPAWNS[index][1] * scale
 HEAL_LIMIT = 3
 EFFECT_DURATION = 0.6
 CHARGE_TIME = 2
@@ -104,7 +119,7 @@ def validate_player_name(value):
     return name, None
 
 
-def new_player(player_id, name, slime_id, spawn):
+def new_player(player_id, name, slime_id, spawn, arena_width=ARENA_WIDTH):
     max_hp = MAX_HP.get(slime_id, 100)
     return {
         "id": player_id,
@@ -118,7 +133,7 @@ def new_player(player_id, name, slime_id, spawn):
         "spectator": False,
         "dx": 0,
         "dy": 0,
-        "facing_x": -1 if spawn[0] > ARENA_WIDTH / 2 else 1,
+        "facing_x": -1 if spawn[0] > arena_width / 2 else 1,
         "facing_y": 0,
         "shield_until": 0,
         "shield_x": 0,
@@ -259,9 +274,13 @@ def room_state(room):
     }
     if room.get("mode") == "juggernaut":
         state["mode"] = "juggernaut"
+        state["arenaWidth"], state["arenaHeight"] = arena_size(room)
         state["bossId"] = room.get("boss_id")
         if room["phase"] == "boss_pick":
             state["bossPickSeconds"] = max(0, math.ceil(room["boss_pick_until"] - now))
+    if room["phase"] == "finished" and not room.get("public"):
+        state["restartVoters"] = sorted(room.get("restart_votes", ()))
+        state["restartNeeded"] = votes_needed(room)
     hazards = [hazard_view(hazard, now) for hazard in room.get("hazards", [])]
     if hazards:
         state["hazards"] = hazards
@@ -484,10 +503,11 @@ def summon_minions(room, player):
     for minion_id in [key for key, other in room["players"].items() if other.get("minion") and other["owner"] == player["id"]]:
         del room["players"][minion_id]
     fx, fy = unit_facing(player)
+    width, height = arena_size(room)
     for side in (-1, 1):
         minion_id = "minion-" + secrets.token_hex(4)
-        x = max(25, min(ARENA_WIDTH - 25, player["x"] + fx * 45 - fy * 45 * side))
-        y = max(25, min(ARENA_HEIGHT - 25, player["y"] + fy * 45 + fx * 45 * side))
+        x = max(25, min(width - 25, player["x"] + fx * 45 - fy * 45 * side))
+        y = max(25, min(height - 25, player["y"] + fy * 45 + fx * 45 * side))
         minion = new_player(minion_id, "Minion", "minion", (x, y))
         minion.update({"bot": True, "minion": True, "owner": player["id"], "team": player["team"], "spawn_index": None})
         room["players"][minion_id] = minion
@@ -649,7 +669,7 @@ def use_special(room, player, slot, now):
         player["heals_used"] += 1
         cooldown = 12
     elif slime_id == "knight" and slot == 1:
-        player["dash_until"] = now + 2
+        player["dash_until"] = now + 1
         player["dash_x"] = player["facing_x"]
         player["dash_y"] = player["facing_y"]
         cooldown = 5
@@ -759,7 +779,8 @@ def blocked_by_wall(room, owner, start, end, radius, now, allow_escape=False, ow
 
 def move_player(room, player, dx, dy, now):
     start_position = (player["x"], player["y"])
-    for axis, delta, maximum in (("x", dx, ARENA_WIDTH), ("y", dy, ARENA_HEIGHT)):
+    width, height = arena_size(room)
+    for axis, delta, maximum in (("x", dx, width), ("y", dy, height)):
         start = (player["x"], player["y"])
         value = max(25, min(maximum - 25, player[axis] + delta))
         end = (value, player["y"]) if axis == "x" else (player["x"], value)
@@ -828,10 +849,10 @@ def update_zones(room, now):
     finish_if_one_left(room)
 
 
-def reset_player(player, slime_id):
+def reset_player(room, player, slime_id):
     ws_connection = player["ws"]
     team = player["team"]
-    player.update(new_player(player["id"], player["name"], slime_id, SPAWNS[player["spawn_index"]]))
+    player.update(new_player(player["id"], player["name"], slime_id, spawn_point(room, player["spawn_index"]), arena_size(room)[0]))
     player["ws"] = ws_connection
     player["team"] = team
 
@@ -843,11 +864,59 @@ def restart_round(room):
     room["winner"] = None
     room["phase"] = "waiting" if room["teamCount"] or len(room["players"]) < 2 else "playing"
     room["finished_since"] = None
+    room["restart_votes"] = set()
     for current in room["players"].values():
-        reset_player(current, current["slime"])
+        reset_player(room, current, current.get("base_slime", current["slime"]))
+
+
+def human_players(room):
+    return [player for player in room["players"].values() if not player.get("bot")]
+
+
+def votes_needed(room):
+    return max(1, (len(human_players(room)) + 1) // 2)
+
+
+def check_restart_votes(room, now):
+    if room["phase"] != "finished" or room.get("public"):
+        return False
+    humans = {player["id"] for player in human_players(room)}
+    votes = room.setdefault("restart_votes", set())
+    votes.intersection_update(humans)
+    if len(votes) < votes_needed(room) or len(room["players"]) < 2:
+        return False
+    if room.get("mode") == "juggernaut":
+        begin_boss_round(room, now)
+    else:
+        restart_round(room)
+    return True
+
+
+def update_profile(room, player, data):
+    if room["phase"] not in ("waiting", "finished"):
+        return "You can change your slime or name between rounds."
+    slime_id = data.get("slime", player.get("base_slime", player["slime"]))
+    if slime_id not in SLIMES:
+        return "Choose one of the available slimes."
+    name = player["name"]
+    if "name" in data:
+        name, error = validate_player_name(data["name"])
+        if error:
+            return error
+        if not name:
+            name = player["name"]
+    taken = {other["name"].casefold() for other in room["players"].values() if other is not player}
+    if name.casefold() in taken:
+        return "That name is already in this room. Please choose another."
+    player["name"] = name
+    player["base_slime"] = slime_id
+    if room["phase"] == "waiting":
+        reset_player(room, player, slime_id)
+    return None
 
 
 def begin_boss_round(room, now):
+    room["restart_votes"] = set()
     room["players"] = {key: player for key, player in room["players"].items() if not player.get("minion")}
     room["projectiles"] = []
     room["walls"] = []
@@ -855,17 +924,18 @@ def begin_boss_round(room, now):
     room["hazards"] = []
     room["winner"] = None
     players = list(room["players"].values())
+    contenders = [player for player in players if not player.get("bot")] or players
     used = room.setdefault("boss_used", set())
     used.intersection_update(room["players"])
-    candidates = [player for player in players if player["id"] not in used]
+    candidates = [player for player in contenders if player["id"] not in used]
     if not candidates:
         used.clear()
-        candidates = [player for player in players if player["id"] != room.get("boss_id")] or players
+        candidates = [player for player in contenders if player["id"] != room.get("boss_id")] or contenders
     boss = random.choice(candidates)
     used.add(boss["id"])
     room["boss_id"] = boss["id"]
     for player in players:
-        reset_player(player, player["base_slime"])
+        reset_player(room, player, player["base_slime"])
         player["team"] = BOSS_TEAM if player is boss else HERO_TEAM
     room["boss_pick_until"] = now + BOSS_PICK_TIME
     room["phase"] = "boss_pick"
@@ -876,7 +946,7 @@ def choose_boss(room, boss_id, choice):
         return False
     if not isinstance(choice, str) or choice not in BOSSES or boss_id not in room["players"]:
         return False
-    reset_player(room["players"][boss_id], choice)
+    reset_player(room, room["players"][boss_id], choice)
     room["phase"] = "playing"
     return True
 
@@ -892,15 +962,26 @@ def update_boss_pick(room, now):
         choose_boss(room, room["boss_id"], random.choice(tuple(BOSSES)))
 
 
+def pick_public_team(room, joining):
+    counts = {team: 0 for team in range(1, room["teamCount"] + 1)}
+    for other in room["players"].values():
+        if other is not joining and other["team"] in counts:
+            counts[other["team"]] += 1
+    return min(counts, key=lambda team: (counts[team], team))
+
+
 def add_public_bot(room):
     used_spawns = {player["spawn_index"] for player in room["players"].values()}
     spawn_index = next(index for index in range(MAX_PLAYERS) if index not in used_spawns)
     used_names = {player["name"].casefold() for player in room["players"].values()}
     name = next(f"Bot {index}" for index in range(1, MAX_PLAYERS + 1) if f"bot {index}" not in used_names)
     bot_id = "bot-" + secrets.token_hex(8)
-    bot = new_player(bot_id, name, secrets.choice(tuple(SLIMES)), SPAWNS[spawn_index])
+    bot = new_player(bot_id, name, secrets.choice(tuple(SLIMES)), spawn_point(room, spawn_index), arena_size(room)[0])
     bot["bot"] = True
     bot["spawn_index"] = spawn_index
+    bot["base_slime"] = bot["slime"]
+    if room["teamCount"]:
+        bot["team"] = pick_public_team(room, bot)
     if room["phase"] == "finished":
         bot["hp"] = 0
         bot["spectator"] = True
@@ -933,15 +1014,33 @@ def update_public_room(room, now):
     else:
         room["bot_fill_since"] = None
 
-    if room["phase"] == "waiting" and len(room["players"]) >= 2:
-        room["phase"] = "playing"
+    if room["phase"] == "waiting":
+        start_public_round(room, now)
     if room["phase"] == "finished":
         if room["finished_since"] is None:
             room["finished_since"] = now
         elif now - room["finished_since"] >= PUBLIC_RESTART_WAIT:
-            restart_round(room)
+            if room.get("mode") == "juggernaut":
+                room["phase"] = "waiting"
+                start_public_round(room, now)
+            else:
+                restart_round(room)
+                if room["phase"] == "waiting":
+                    start_public_round(room, now)
     else:
         room["finished_since"] = None
+
+
+def start_public_round(room, now):
+    if len(room["players"]) < 2:
+        return
+    if room.get("mode") == "juggernaut":
+        begin_boss_round(room, now)
+    elif room["teamCount"]:
+        if len({player["team"] for player in room["players"].values()}) >= 2:
+            room["phase"] = "playing"
+    else:
+        room["phase"] = "playing"
 
 
 def bot_dodge_direction(room, bot, now):
@@ -971,10 +1070,11 @@ def bot_dodge_direction(room, bot, now):
     _, side_x, side_y = min(threats, key=lambda threat: threat[0])
     start = (bot["x"], bot["y"])
     choices = []
+    width, height = arena_size(room)
     for direction_x, direction_y in ((side_x, side_y), (-side_x, -side_y)):
         end = (
-            max(25, min(ARENA_WIDTH - 25, bot["x"] + direction_x * 60)),
-            max(25, min(ARENA_HEIGHT - 25, bot["y"] + direction_y * 60)),
+            max(25, min(width - 25, bot["x"] + direction_x * 60)),
+            max(25, min(height - 25, bot["y"] + direction_y * 60)),
         )
         distance = math.hypot(end[0] - start[0], end[1] - start[1])
         if blocked_by_wall(room, bot["id"], start, end, SLIME_RADIUS, now, allow_escape=True, owner_team=bot["team"]):
@@ -1047,10 +1147,22 @@ async def websocket_handler(request):
                 await send_error(ws, name_error)
                 continue
 
+            team_count = data.get("teamCount", 0)
+            mode = data.get("mode", "normal")
+            if mode not in ("normal", "juggernaut"):
+                await send_error(ws, "Choose a game mode that exists.")
+                continue
+            if mode == "juggernaut":
+                team_count = 0
+            if type(team_count) is not int or team_count not in (0, 2, 3, 4):
+                await send_error(ws, "Choose normal mode or 2, 3, or 4 teams.")
+                continue
+
             if quick_join:
                 match = next(
                     ((code, candidate) for code, candidate in request.app["rooms"].items()
-                     if candidate.get("public") and len(candidate["players"]) < MAX_PLAYERS),
+                     if candidate.get("public") and len(candidate["players"]) < MAX_PLAYERS
+                     and candidate.get("mode", "normal") == mode and candidate.get("teamCount", 0) == team_count),
                     None,
                 )
                 if match is None:
@@ -1060,17 +1172,6 @@ async def websocket_handler(request):
                     create = False
 
             if create:
-                team_count = 0 if quick_join else data.get("teamCount", 0)
-                mode = "normal" if quick_join else data.get("mode", "normal")
-                if mode not in ("normal", "juggernaut"):
-                    await send_error(ws, "Choose a game mode that exists.")
-                    continue
-                if mode == "juggernaut":
-                    team_count = 0
-                if type(team_count) is not int or team_count not in (0, 2, 3, 4):
-                    await send_error(ws, "Choose normal mode or 2, 3, or 4 teams.")
-                    continue
-                room_code = new_room_code()
                 while room_code in request.app["rooms"]:
                     room_code = new_room_code()
                 room = {
@@ -1113,7 +1214,7 @@ async def websocket_handler(request):
                 continue
             used_spawns = {player["spawn_index"] for player in room["players"].values()}
             spawn_index = next(index for index in range(MAX_PLAYERS) if index not in used_spawns)
-            player = new_player(player_id, name, slime_id, SPAWNS[spawn_index])
+            player = new_player(player_id, name, slime_id, spawn_point(room, spawn_index), arena_size(room)[0])
             if room["phase"] != "waiting":
                 player["hp"] = 0
                 player["spectator"] = True
@@ -1121,6 +1222,8 @@ async def websocket_handler(request):
             player["base_slime"] = slime_id
             player["ws"] = ws
             room["players"][player_id] = player
+            if room["public"] and room["teamCount"]:
+                player["team"] = pick_public_team(room, player)
             if room["teamCount"] == 0 and room["mode"] != "juggernaut" and room["phase"] == "waiting" and len(room["players"]) >= 2:
                 room["phase"] = "playing"
             if room["public"]:
@@ -1138,6 +1241,8 @@ async def websocket_handler(request):
             team = data.get("team")
             if not room["teamCount"] or type(team) is not int or not 1 <= team <= room["teamCount"]:
                 await send_notice(ws, "Choose an available team.")
+            elif room["public"]:
+                await send_notice(ws, "Teams are picked automatically in public matches.")
             elif room["phase"] == "playing" and not player["spectator"]:
                 await send_notice(ws, "You can change teams before the next battle.")
             else:
@@ -1184,22 +1289,18 @@ async def websocket_handler(request):
             release_charge(room, player, time.monotonic())
         elif data.get("type") == "boss_pick":
             choose_boss(room, player_id, data.get("boss"))
+        elif data.get("type") == "profile":
+            error = update_profile(room, player, data)
+            if error:
+                await send_notice(ws, error)
         elif data.get("type") == "restart" and room["phase"] == "finished":
             if room["public"]:
                 await send_notice(ws, "The next public round starts automatically.")
-            elif room["mode"] == "juggernaut":
-                if player_id != room["hostId"]:
-                    await send_notice(ws, "Only the host can start the next Juggernaut round.")
-                elif len(room["players"]) >= 2:
-                    begin_boss_round(room, time.monotonic())
-                else:
-                    await send_notice(ws, "At least two players are needed for another battle.")
-            elif room["teamCount"] and player_id != room["hostId"]:
-                await send_notice(ws, "Only the host can set up the next team battle.")
-            elif len(room["players"]) >= 2:
-                restart_round(room)
-            else:
+            elif len(room["players"]) < 2:
                 await send_notice(ws, "At least two players are needed for another battle.")
+            else:
+                room.setdefault("restart_votes", set()).add(player_id)
+                check_restart_votes(room, time.monotonic())
 
     if room is not None:
         player = room["players"].pop(player_id, None)
@@ -1217,6 +1318,7 @@ async def websocket_handler(request):
         if room["public"] and humans:
             update_public_room(room, time.monotonic())
         finish_if_one_left(room)
+        check_restart_votes(room, time.monotonic())
         if not humans:
             for room_code, current_room in list(request.app["rooms"].items()):
                 if current_room is room:
@@ -1303,7 +1405,8 @@ async def game_loop(app):
                             hit["slow_until"] = now + ball["slow"]
                         if pierce:
                             ball["hit_ids"].add(hit["id"])
-                    if (not hits or pierce) and 0 <= ball["x"] <= ARENA_WIDTH and 0 <= ball["y"] <= ARENA_HEIGHT:
+                    arena_width, arena_height = arena_size(room)
+                    if (not hits or pierce) and 0 <= ball["x"] <= arena_width and 0 <= ball["y"] <= arena_height:
                         remaining.append(ball)
                 room["projectiles"] = remaining
                 finish_if_one_left(room)
