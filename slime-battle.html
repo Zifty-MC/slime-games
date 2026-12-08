@@ -105,6 +105,121 @@
       text-align: center;
     }
 
+    .mobile-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 10px auto;
+      max-width: 500px;
+    }
+
+    .mobile-controls[hidden] {
+      display: none;
+    }
+
+    #joystick {
+      position: relative;
+      width: 120px;
+      height: 120px;
+      flex: 0 0 120px;
+      border: 3px solid #7183b2;
+      border-radius: 50%;
+      background: #dce5f8;
+      touch-action: none;
+      user-select: none;
+    }
+
+    #joystick-knob {
+      position: absolute;
+      width: 48px;
+      height: 48px;
+      left: calc(50% - 24px);
+      top: calc(50% - 24px);
+      border-radius: 50%;
+      background: #365ee8;
+      pointer-events: none;
+    }
+
+    #mobile-attack {
+      width: 100px;
+      height: 100px;
+      border-radius: 50%;
+      background: #d64d58;
+      touch-action: none;
+      user-select: none;
+    }
+
+    body.mobile-mode {
+      margin: 4px auto;
+      padding: 0 6px;
+    }
+
+    .mobile-mode .panel {
+      margin: 6px 0;
+      padding: 10px;
+    }
+
+    .mobile-mode canvas {
+      width: auto;
+      max-width: 100%;
+      max-height: 38vh;
+    }
+
+    .mobile-mode.in-game > h1, .mobile-mode.in-game > .intro {
+      display: none;
+    }
+
+    .mobile-mode #room-title {
+      display: inline-block;
+      margin: 4px 8px 4px 0;
+      font-size: 1rem;
+    }
+
+    .mobile-mode #game-status, .mobile-mode #map-name, .mobile-mode #attack-cooldown {
+      margin: 4px 0;
+      font-size: 0.9rem;
+    }
+
+    .mobile-mode #team-roster:empty, .mobile-mode #game-notice:empty {
+      display: none;
+    }
+
+    .mobile-mode .battle-controls button {
+      touch-action: none;
+    }
+
+    @media (orientation: landscape) and (max-height: 500px) {
+      .mobile-mode .game-board {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .mobile-mode canvas {
+        max-height: 48vh;
+        min-width: 0;
+      }
+
+      .mobile-mode .mobile-controls {
+        flex-direction: column;
+        flex: 0 0 auto;
+        margin: 0;
+        gap: 6px;
+      }
+
+      .mobile-mode #joystick {
+        width: 86px;
+        height: 86px;
+        flex-basis: 86px;
+      }
+
+      .mobile-mode #mobile-attack {
+        width: 72px;
+        height: 72px;
+      }
+    }
+
     #game-panel[hidden], #restart-button[hidden], .team-controls[hidden], #start-button[hidden], #special-three[hidden], #team-label[hidden], #team-choice[hidden] {
       display: none;
     }
@@ -114,7 +229,17 @@
   <h1>Slime Showdown</h1>
   <p class="intro">Pick a slime, join a room with up to 12 players, and be the last slime or team standing!</p>
 
-  <section class="panel" id="lobby">
+  <section class="panel" id="control-choice">
+    <h2>Choose your controls</h2>
+    <p>Pick the controls that fit your device.</p>
+    <div class="room-controls">
+      <button type="button" data-control-mode="computer">Computer</button>
+      <button type="button" data-control-mode="mobile">Mobile</button>
+    </div>
+  </section>
+
+  <section class="panel" id="lobby" hidden>
+    <button id="change-controls" type="button">Change controls</button>
     <h2>1. Choose your slime</h2>
     <div class="slime-choices">
       <article class="slime-choice selected" data-choice="bubble">
@@ -273,7 +398,15 @@
       <label>Name: <input id="profile-name" type="text" maxlength="16"></label>
       <button id="profile-save" type="button">Save changes</button>
     </div>
-    <canvas id="arena" width="800" height="500" tabindex="0" aria-label="Slime battle arena"></canvas>
+    <div class="game-board">
+      <canvas id="arena" width="800" height="500" tabindex="0" aria-label="Slime battle arena"></canvas>
+      <div class="mobile-controls" id="mobile-controls" hidden>
+        <div id="joystick" role="application" aria-label="Movement joystick">
+          <div id="joystick-knob"></div>
+        </div>
+        <button id="mobile-attack" type="button" disabled>Attack</button>
+      </div>
+    </div>
     <div class="battle-controls">
       <button id="special-one" type="button" disabled>Special 1</button>
       <button id="special-two" type="button" disabled>Special 2</button>
@@ -281,7 +414,8 @@
       <button id="restart-button" type="button" hidden>Play again</button>
     </div>
     <p class="help" id="attack-cooldown">Attack (Space): Ready</p>
-    <p class="help">Move with WASD or arrow keys. Press Space to attack: slime balls and Tank's punch deal 5 damage, Knight Slime's sword deals 9, and Zone's nearby attack deals 3. Your last movement sets your direction. Special moves have a cooldown: Q is Special 1, E is Special 2, and bosses in Juggernaut mode also have R for Special 3. While scoped as the Sniper, A/D or the left/right arrows turn your aim line and Space fires.</p>
+    <p class="help" id="computer-help">Move with WASD or arrow keys. Press Space to attack: slime balls and Tank's punch deal 5 damage, Knight Slime's sword deals 9, and Zone's nearby attack deals 3. Your last movement sets your direction. Special moves have a cooldown: Q is Special 1, E is Special 2, and bosses in Juggernaut mode also have R for Special 3. While scoped as the Sniper, A/D or the left/right arrows turn your aim line and Space fires.</p>
+    <p class="help" id="mobile-help" hidden>Drag the joystick to move and aim. Tap Attack or a special; hold buttons for charged moves and Shadow Stealer. While Sniper or Slingshot is aiming, move the joystick left or right to turn.</p>
   </section>
 
   <script>
@@ -307,6 +441,7 @@
       minion: { name: "Minion", color: "#9bbf3a", specials: [] },
     };
 
+    const controlChoice = document.querySelector("#control-choice");
     const lobby = document.querySelector("#lobby");
     const lobbyStatus = document.querySelector("#lobby-status");
     const gamePanel = document.querySelector("#game-panel");
@@ -325,6 +460,12 @@
     const mapButtons = document.querySelector("#map-buttons");
     const canvas = document.querySelector("#arena");
     const context = canvas.getContext("2d");
+    const mobileControls = document.querySelector("#mobile-controls");
+    const joystick = document.querySelector("#joystick");
+    const joystickKnob = document.querySelector("#joystick-knob");
+    const mobileAttack = document.querySelector("#mobile-attack");
+    const computerHelp = document.querySelector("#computer-help");
+    const mobileHelp = document.querySelector("#mobile-help");
     const specialOneButton = document.querySelector("#special-one");
     const specialTwoButton = document.querySelector("#special-two");
     const specialThreeButton = document.querySelector("#special-three");
@@ -345,10 +486,32 @@
     let connectionError = false;
     let chargeHeld = false;
     let abilityHeldSlot = null;
+    let mobileMode = false;
+    let joystickPointer = null;
+    let joystickMovement = { dx: 0, dy: 0 };
+    let attackPointer = null;
+    let shadowSpecialPointer = null;
     const pressedKeys = new Set();
     const displayedPlayers = new Map();
     const movementKeys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyW", "KeyA", "KeyS", "KeyD"];
     const teamColors = ["#d93d52", "#2864c7", "#258c4c", "#ad6811"];
+
+    document.querySelectorAll("[data-control-mode]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        mobileMode = button.dataset.controlMode === "mobile";
+        document.body.classList.toggle("mobile-mode", mobileMode);
+        mobileControls.hidden = !mobileMode;
+        computerHelp.hidden = mobileMode;
+        mobileHelp.hidden = !mobileMode;
+        controlChoice.hidden = true;
+        lobby.hidden = false;
+      });
+    });
+
+    document.querySelector("#change-controls").addEventListener("click", function () {
+      lobby.hidden = true;
+      controlChoice.hidden = false;
+    });
 
     function chooseSlime(slimeId) {
       chosenSlime = slimeId;
@@ -377,6 +540,9 @@
       connectionError = false;
       chargeHeld = false;
       abilityHeldSlot = null;
+      attackPointer = null;
+      shadowSpecialPointer = null;
+      resetJoystick();
       gameState = null;
       gameNotice.textContent = "";
       displayedPlayers.clear();
@@ -417,6 +583,7 @@
           playerId = data.playerId;
           lobby.hidden = true;
           gamePanel.hidden = false;
+          document.body.classList.add("in-game");
           roomTitle.textContent = (data.public ? "Public match — room code: " : "Room code: ") + data.room;
         }
         if (data.type === "state") {
@@ -434,6 +601,7 @@
         if (!gameState || gameState.phase !== "finished" || gameState.public) {
           lobby.hidden = false;
           gamePanel.hidden = true;
+          document.body.classList.remove("in-game");
           lobbyStatus.textContent = "Disconnected. Check that the host is running the game server, then try again.";
         }
       });
@@ -448,8 +616,12 @@
       chargeHeld = false;
       abilityHeldSlot = null;
       pressedKeys.clear();
+      attackPointer = null;
+      shadowSpecialPointer = null;
+      resetJoystick();
       gamePanel.hidden = true;
       lobby.hidden = false;
+      document.body.classList.remove("in-game");
       lobbyStatus.textContent = "You left the room. Choose a slime, then quick join or create or join a private room.";
     });
 
@@ -574,32 +746,33 @@
         if (myPlayer.slime === "shadow") gameStatus.textContent += " Shadows: " + myPlayer.shadows;
         const info = slimeInfo[myPlayer.slime];
         const unavailable = gameState.phase !== "playing" || myPlayer.hp <= 0;
+        mobileAttack.disabled = unavailable;
         const healUsedUp = myPlayer.slime === "frost" && myPlayer.healsLeft === 0;
         const cooldownLabel = function (seconds) {
           return seconds > 0 ? Math.ceil(seconds) + "s" : "Ready";
         };
-        attackCooldown.textContent = "Attack (Space): " +
+        attackCooldown.textContent = (mobileMode ? "Attack: " : "Attack (Space): ") +
           (myPlayer.attackCooldown > 0 ? myPlayer.attackCooldown.toFixed(1) + "s" : "Ready");
-        specialOneButton.textContent = info.specials[0] + " (Q): " + cooldownLabel(myPlayer.specialCooldowns[0]) +
+        specialOneButton.textContent = info.specials[0] + (mobileMode ? ": " : " (Q): ") + cooldownLabel(myPlayer.specialCooldowns[0]) +
           (myPlayer.slime === "zone" ? " (" + myPlayer.wallCharges + "/2 walls)" : "");
         if (myPlayer.abilityChargeSlot === 1) {
-          specialOneButton.textContent = info.specials[0] + " (Q): Charging " + Math.round(myPlayer.abilityCharge * 100) + "%";
+          specialOneButton.textContent = info.specials[0] + (mobileMode ? ": Charging " : " (Q): Charging ") + Math.round(myPlayer.abilityCharge * 100) + "%";
         }
         specialTwoButton.hidden = info.specials.length < 2;
         if (!specialTwoButton.hidden) {
-          specialTwoButton.textContent = info.specials[1] + " (E): " +
+          specialTwoButton.textContent = info.specials[1] + (mobileMode ? ": " : " (E): ") +
             (myPlayer.chargeProgress !== null ? "Charging " + Math.round(myPlayer.chargeProgress * 100) + "%" :
               healUsedUp ? "No heals left" : cooldownLabel(myPlayer.specialCooldowns[1])) +
             (myPlayer.slime === "frost" ? " (" + myPlayer.healsLeft + "/3 left)" : "");
           if (myPlayer.abilityChargeSlot === 2) {
-            specialTwoButton.textContent = info.specials[1] + " (E): Charging " + Math.round(myPlayer.abilityCharge * 100) + "%";
+            specialTwoButton.textContent = info.specials[1] + (mobileMode ? ": Charging " : " (E): Charging ") + Math.round(myPlayer.abilityCharge * 100) + "%";
           }
         }
         specialOneButton.disabled = unavailable || myPlayer.specialCooldowns[0] > 0;
         specialTwoButton.disabled = specialTwoButton.hidden || unavailable || myPlayer.specialCooldowns[1] > 0 || healUsedUp;
         specialThreeButton.hidden = info.specials.length < 3;
         if (!specialThreeButton.hidden) {
-          specialThreeButton.textContent = info.specials[2] + " (R): " + cooldownLabel(myPlayer.specialCooldowns[2]);
+          specialThreeButton.textContent = info.specials[2] + (mobileMode ? ": " : " (R): ") + cooldownLabel(myPlayer.specialCooldowns[2]);
           specialThreeButton.disabled = unavailable || myPlayer.specialCooldowns[2] > 0;
         }
       }
@@ -1080,14 +1253,90 @@
     }
 
     function getMovement() {
-      let dx = 0;
-      let dy = 0;
+      let dx = joystickMovement.dx;
+      let dy = joystickMovement.dy;
       if (pressedKeys.has("ArrowLeft") || pressedKeys.has("KeyA")) dx -= 1;
       if (pressedKeys.has("ArrowRight") || pressedKeys.has("KeyD")) dx += 1;
       if (pressedKeys.has("ArrowUp") || pressedKeys.has("KeyW")) dy -= 1;
       if (pressedKeys.has("ArrowDown") || pressedKeys.has("KeyS")) dy += 1;
       return { dx: dx, dy: dy };
     }
+
+    function sendMovement() {
+      const movement = getMovement();
+      send({ type: "move", dx: movement.dx, dy: movement.dy });
+    }
+
+    function resetJoystick() {
+      joystickPointer = null;
+      joystickMovement = { dx: 0, dy: 0 };
+      joystickKnob.style.transform = "";
+    }
+
+    function moveJoystick(event) {
+      const rect = joystick.getBoundingClientRect();
+      const radius = Math.min(rect.width, rect.height) / 2;
+      let dx = (event.clientX - (rect.left + rect.width / 2)) / radius;
+      let dy = (event.clientY - (rect.top + rect.height / 2)) / radius;
+      const length = Math.hypot(dx, dy);
+      if (length > 1) {
+        dx /= length;
+        dy /= length;
+      }
+      joystickMovement = length < 0.12 ? { dx: 0, dy: 0 } : { dx: dx, dy: dy };
+      joystickKnob.style.transform = "translate(" + (joystickMovement.dx * radius * 0.6) +
+        "px, " + (joystickMovement.dy * radius * 0.6) + "px)";
+      sendMovement();
+    }
+
+    joystick.addEventListener("pointerdown", function (event) {
+      if (!mobileMode || joystickPointer !== null || event.button !== 0) return;
+      event.preventDefault();
+      joystickPointer = event.pointerId;
+      joystick.setPointerCapture(event.pointerId);
+      moveJoystick(event);
+    });
+
+    joystick.addEventListener("pointermove", function (event) {
+      if (event.pointerId !== joystickPointer) return;
+      event.preventDefault();
+      moveJoystick(event);
+    });
+
+    function endJoystick(event) {
+      if (event.pointerId !== joystickPointer) return;
+      resetJoystick();
+      sendMovement();
+    }
+
+    joystick.addEventListener("pointerup", endJoystick);
+    joystick.addEventListener("pointercancel", endJoystick);
+    joystick.addEventListener("lostpointercapture", endJoystick);
+
+    function releaseShadowIfIdle() {
+      if (activeSlime() === "shadow" && !pressedKeys.has("KeyQ") && !pressedKeys.has("Space") &&
+          shadowSpecialPointer === null && attackPointer === null) {
+        send({ type: "release_shadow" });
+      }
+    }
+
+    mobileAttack.addEventListener("pointerdown", function (event) {
+      if (attackPointer !== null || event.button !== 0) return;
+      event.preventDefault();
+      attackPointer = event.pointerId;
+      mobileAttack.setPointerCapture(event.pointerId);
+      send({ type: "attack" });
+    });
+
+    function endMobileAttack(event) {
+      if (event.pointerId !== attackPointer) return;
+      attackPointer = null;
+      releaseShadowIfIdle();
+    }
+
+    mobileAttack.addEventListener("pointerup", endMobileAttack);
+    mobileAttack.addEventListener("pointercancel", endMobileAttack);
+    mobileAttack.addEventListener("lostpointercapture", endMobileAttack);
 
     canvas.addEventListener("pointerdown", function () {
       canvas.focus();
@@ -1135,8 +1384,7 @@
       }
       pressedKeys.add(event.code);
       if (movementKeys.includes(event.code) && !event.repeat) {
-        const movement = getMovement();
-        send({ type: "move", dx: movement.dx, dy: movement.dy });
+        sendMovement();
       }
       if (event.code === "Space" && !event.repeat) send({ type: "attack" });
       if (event.code === "KeyQ" && !event.repeat) {
@@ -1156,16 +1404,17 @@
       if (event.code === "KeyE" && activeSlime() === "master") stopCharge();
       if (event.code === "KeyQ") stopAbility(1);
       if (event.code === "KeyE") stopAbility(2);
-      if (activeSlime() === "shadow" && (event.code === "KeyQ" || event.code === "Space") &&
-          !pressedKeys.has("KeyQ") && !pressedKeys.has("Space")) send({ type: "release_shadow" });
+      if (event.code === "KeyQ" || event.code === "Space") releaseShadowIfIdle();
       if (!gamePanel.hidden && movementKeys.includes(event.code)) {
-        const movement = getMovement();
-        send({ type: "move", dx: movement.dx, dy: movement.dy });
+        sendMovement();
       }
     });
 
     window.addEventListener("blur", function () {
       pressedKeys.clear();
+      resetJoystick();
+      attackPointer = null;
+      shadowSpecialPointer = null;
       stopCharge();
       if (abilityHeldSlot !== null) stopAbility(abilityHeldSlot);
       send({ type: "release_shadow" });
@@ -1174,8 +1423,7 @@
 
     window.setInterval(function () {
       if (socket && socket.readyState === WebSocket.OPEN) {
-        const movement = getMovement();
-        send({ type: "move", dx: movement.dx, dy: movement.dy });
+        sendMovement();
       }
     }, 50);
 
@@ -1219,16 +1467,25 @@
       if ((!isChargeSpecial(1) && activeSlime() !== "shadow") || event.button !== 0) return;
       event.preventDefault();
       specialOneButton.setPointerCapture(event.pointerId);
-      if (activeSlime() === "shadow") send({ type: "special", slot: 1 });
+      if (activeSlime() === "shadow") {
+        shadowSpecialPointer = event.pointerId;
+        send({ type: "special", slot: 1 });
+      }
       else startAbility(1);
     });
-    specialOneButton.addEventListener("pointerup", function () {
+    specialOneButton.addEventListener("pointerup", function (event) {
       stopAbility(1);
-      if (activeSlime() === "shadow") send({ type: "release_shadow" });
+      if (event.pointerId === shadowSpecialPointer) {
+        shadowSpecialPointer = null;
+        releaseShadowIfIdle();
+      }
     });
-    specialOneButton.addEventListener("pointercancel", function () {
+    specialOneButton.addEventListener("pointercancel", function (event) {
       stopAbility(1);
-      if (activeSlime() === "shadow") send({ type: "release_shadow" });
+      if (event.pointerId === shadowSpecialPointer) {
+        shadowSpecialPointer = null;
+        releaseShadowIfIdle();
+      }
     });
 
     restartButton.addEventListener("click", function () {
