@@ -16,16 +16,39 @@ from slime_battle_server import (
     update_profile,
     votes_needed,
     arena_size,
+    MAPS,
+    choose_next_map,
+    map_obstacles,
+    point_segment_distance,
     player_view,
     spawn_point,
+    vote_for_map,
     add_public_bot, attack, begin_boss_round, blocked_by_wall, broadcast, choose_boss, create_app, damage_player,
     finish_if_one_left, fly_step, game_loop, move_player, new_player, player_speed,
-    release_charge, room_state, update_boss_pick, update_bot, update_hazards, update_laser, update_public_room,
+    release_ability, release_charge, room_state, update_boss_pick, update_bot, update_hazards, update_laser, update_public_room,
+    update_shadow, update_scythe, update_launch,
     update_rapid_fire, update_slash, update_zones, use_special, validate_player_name,
 )
 
 
 class NetworkUpdateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_projectile_is_removed_when_it_hits_a_map_obstacle(self):
+        shooter = new_player("shooter", "Shooter", "bubble", (180, 100))
+        target = new_player("target", "Target", "bubble", (250, 100))
+        room = {
+            "phase": "playing", "winner": None, "map_id": "ruins",
+            "players": {"shooter": shooter, "target": target},
+            "projectiles": [], "walls": [], "zones": [],
+        }
+        attack(room, shooter, 99)
+        with patch("slime_battle_server.time.monotonic", side_effect=[99.9, 100, 100]), \
+                patch("slime_battle_server.broadcast", new_callable=AsyncMock), \
+                patch("slime_battle_server.asyncio.sleep", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await game_loop({"rooms": {"room": room}})
+        self.assertEqual(room["projectiles"], [])
+        self.assertEqual(target["hp"], 100)
+
     async def test_bot_stops_moving_when_melee_attack_ends_round(self):
         bot = new_player("bot", "Bot", "zone", (100, 100))
         bot["bot"] = True
@@ -712,6 +735,157 @@ class TeamCombatTests(unittest.TestCase):
         self.assertEqual(self.ally["hp"], 100)
 
 
+class NewCharactersTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.player = new_player("player", "Player", "forest", (100, 100))
+        self.enemy = new_player("enemy", "Enemy", "bubble", (150, 100))
+        self.player["team"], self.enemy["team"] = 1, 2
+        self.room = {"phase": "playing", "teamCount": 2, "winner": None,
+                     "players": {"player": self.player, "enemy": self.enemy},
+                     "projectiles": [], "walls": [], "zones": [], "hazards": []}
+
+    def change_slime(self, slime):
+        self.player = new_player("player", "Player", slime, (100, 100))
+        self.player["team"] = 1
+        self.room["players"]["player"] = self.player
+
+    async def tick(self, now):
+        with patch("slime_battle_server.time.monotonic", side_effect=[now - 0.1, now, now]), \
+                patch("slime_battle_server.broadcast", new_callable=AsyncMock), \
+                patch("slime_battle_server.asyncio.sleep", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await game_loop({"rooms": {"room": self.room}})
+
+    def test_forest_thorns_and_wild_buff(self):
+        use_special(self.room, self.player, 1, 100)
+        self.assertEqual(len(self.room["projectiles"]), 24)
+        self.assertEqual({ball["damage"] for ball in self.room["projectiles"]}, {4})
+        use_special(self.room, self.player, 2, 100)
+        self.assertAlmostEqual(player_speed(self.player, 101), 256)
+        attack(self.room, self.player, 101)
+        self.assertAlmostEqual(self.enemy["hp"], 91.5)
+        self.assertEqual(self.player["special_ready"][1], 123)
+        self.assertEqual(player_speed(self.player, 107), 160)
+
+    async def test_tsunami_damages_and_pushes(self):
+        self.change_slime("water")
+        use_special(self.room, self.player, 1, 100)
+        await self.tick(100.1)
+        self.assertEqual(self.enemy["hp"], 85)
+        self.assertGreater(self.enemy["x"], 150)
+        self.assertEqual(self.player["special_ready"][0], 115)
+
+    def test_rain_ticks_for_ten_seconds_then_cools_down(self):
+        self.change_slime("water")
+        self.enemy["hp"] = self.enemy["max_hp"] = 1000
+        use_special(self.room, self.player, 2, 100)
+        update_zones(self.room, 100)
+        for index in range(1, 21):
+            update_zones(self.room, 100 + index * 0.5)
+        self.assertEqual(self.enemy["hp"], 900)
+        self.assertEqual(self.room["zones"], [])
+        self.assertEqual(self.player["special_ready"][1], 120)
+
+    def test_shadow_steals_and_summons_allies_in_free_for_all(self):
+        self.change_slime("shadow")
+        self.room["teamCount"] = 0
+        attack(self.room, self.player, 100)
+        update_shadow(self.room, self.player, 107)
+        self.assertEqual(self.player["shadows"], 7)
+        self.assertEqual(self.enemy["hp"], 100)
+        use_special(self.room, self.player, 2, 107)
+        ally = next(player for player in self.room["players"].values() if player.get("minion"))
+        self.assertEqual((ally["hp"], ally["pellet_damage"], self.player["shadows"]), (25, 5, 0))
+        from slime_battle_server import is_ally
+        self.assertTrue(is_ally(self.room, self.player["id"], None, ally))
+        self.assertTrue(is_ally(self.room, ally["id"], None, self.player))
+        finish_if_one_left(self.room)
+        self.assertEqual(self.room["phase"], "playing")
+        self.player["shadows"] = 20
+        use_special(self.room, self.player, 3, 108)
+        self.assertEqual(sorted(p["hp"] for p in self.room["players"].values() if p.get("minion")), [25, 40])
+
+    def test_slingshot_charge_and_rock_bounce(self):
+        self.change_slime("slingshot")
+        use_special(self.room, self.player, 1, 100)
+        release_ability(self.room, self.player, 102)
+        self.assertEqual(self.player["launch_bounces"], 4)
+        self.player["x"] = 775
+        update_launch(self.room, self.player, 102.1, 0.1)
+        self.assertEqual(self.player["launch_bounces"], 3)
+        self.assertLess(self.player["launch_x"], 0)
+        use_special(self.room, self.player, 2, 103)
+        release_ability(self.room, self.player, 105)
+        self.assertEqual((self.room["projectiles"][0]["damage"], self.room["projectiles"][0]["bounces"]), (20, 2))
+
+    async def test_rock_bounces_and_hits_each_enemy_only_once(self):
+        self.change_slime("slingshot")
+        use_special(self.room, self.player, 2, 100)
+        release_ability(self.room, self.player, 102)
+        for index in range(1, 17):
+            await self.tick(102 + index * 0.1)
+            if index == 8:
+                self.assertEqual(self.room["projectiles"][0]["bounces"], 1)
+        self.assertEqual(self.enemy["hp"], 80)
+
+    async def test_coal_smoke_and_burning_damage(self):
+        self.change_slime("coal")
+        self.enemy["hp"] = self.enemy["max_hp"] = 200
+        use_special(self.room, self.player, 1, 100)
+        update_zones(self.room, 100)
+        update_zones(self.room, 100.3)
+        self.assertEqual(self.enemy["hp"], 197)
+        self.room["zones"] = []
+        use_special(self.room, self.player, 2, 101)
+        await self.tick(101.1)
+        hp = self.enemy["hp"]
+        self.assertLess(hp, 197)
+        for time_value in (102.1, 103.1, 104.1):
+            await self.tick(time_value)
+        self.assertEqual(self.enemy["hp"], hp - 9)
+
+    def test_demolition_explosives_and_c4_rearm(self):
+        self.change_slime("demolition")
+        attack(self.room, self.player, 100)
+        self.assertEqual((self.room["projectiles"][0]["damage"], self.room["projectiles"][0]["speed"]), (7, 200))
+        use_special(self.room, self.player, 1, 100)
+        update_hazards(self.room, 101.9)
+        self.assertEqual(self.enemy["hp"], 100)
+        update_hazards(self.room, 102)
+        self.assertEqual(self.enemy["hp"], 85)
+        use_special(self.room, self.player, 2, 103)
+        use_special(self.room, self.player, 2, 104)
+        update_hazards(self.room, 104)
+        self.assertEqual(self.enemy["hp"], 65)
+        self.assertEqual(self.player["special_ready"][1], 119)
+
+    async def test_demolition_attack_explodes_nearby(self):
+        self.change_slime("demolition")
+        other = new_player("other", "Other", "bubble", (150, 140))
+        other["team"] = 2
+        self.room["players"]["other"] = other
+        attack(self.room, self.player, 100)
+        await self.tick(100.1)
+        await self.tick(100.2)
+        self.assertEqual((self.enemy["hp"], other["hp"]), (93, 93))
+
+    def test_reaper_scythe_summon_and_uncapped_life_leech(self):
+        self.change_slime("reaper")
+        use_special(self.room, self.player, 1, 100)
+        for time_value in (100.1, 101.1, 102):
+            update_scythe(self.room, self.player, time_value)
+        self.assertEqual(self.enemy["hp"], 60)
+        use_special(self.room, self.player, 3, 102)
+        self.assertEqual((self.enemy["hp"], self.player["hp"]), (48, 312))
+        use_special(self.room, self.player, 2, 103)
+        release_ability(self.room, self.player, 103.1)
+        self.assertEqual([p["hp"] for p in self.room["players"].values() if p.get("minion")], [25, 25, 25])
+        self.player["special_ready"][1] = 0
+        use_special(self.room, self.player, 2, 104)
+        release_ability(self.room, self.player, 105.5)
+        self.assertEqual(sorted(p["hp"] for p in self.room["players"].values() if p.get("minion")), [25, 25, 25, 30, 30])
+
+
 class NinjaTests(unittest.TestCase):
     def setUp(self):
         self.ninja = new_player("ninja", "Ninja", "ninja", (100, 100))
@@ -727,12 +901,12 @@ class NinjaTests(unittest.TestCase):
         self.assertEqual((self.ninja["hp"], self.ninja["max_hp"]), (80, 80))
         self.assertAlmostEqual(player_speed(self.ninja, 100), 224)
 
-    def test_smoke_makes_invisible_and_doubles_speed_for_seven_seconds(self):
+    def test_smoke_makes_invisible_and_doubles_speed_for_two_seconds(self):
         use_special(self.room, self.ninja, 1, 100)
-        self.assertTrue(player_view(self.ninja, 106.9)["invisible"])
-        self.assertEqual(player_speed(self.ninja, 106.9), 320)
-        self.assertNotIn("invisible", player_view(self.ninja, 107))
-        self.assertAlmostEqual(player_speed(self.ninja, 107), 224)
+        self.assertTrue(player_view(self.ninja, 101.99)["invisible"])
+        self.assertEqual(player_speed(self.ninja, 101.99), 320)
+        self.assertNotIn("invisible", player_view(self.ninja, 102))
+        self.assertAlmostEqual(player_speed(self.ninja, 102), 224)
         self.assertEqual(self.ninja["special_ready"][0], 112)
 
     def test_taking_damage_reveals_ninja(self):
@@ -741,11 +915,11 @@ class NinjaTests(unittest.TestCase):
         self.assertNotIn("invisible", player_view(self.ninja, 101))
         self.assertAlmostEqual(player_speed(self.ninja, 101), 224)
 
-    def test_kunai_wave_fires_five_kunai_for_eight_damage(self):
+    def test_kunai_wave_fires_five_kunai_for_three_damage(self):
         use_special(self.room, self.ninja, 2, 100)
         kunai = self.room["projectiles"]
         self.assertEqual(len(kunai), 5)
-        self.assertEqual({ball["damage"] for ball in kunai}, {8})
+        self.assertEqual({ball["damage"] for ball in kunai}, {3})
         self.assertEqual({ball["kind"] for ball in kunai}, {"kunai"})
         self.assertEqual(len({round(ball["dy"], 3) for ball in kunai}), 5)
         self.assertEqual(self.ninja["special_ready"][1], 110)
@@ -912,6 +1086,20 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
                 message = await connection.receive_json()
                 if message.get("type") == "state" and predicate(message):
                     return message
+
+    async def test_map_vote_updates_and_leaving_removes_vote(self):
+        first, created = await self.join(create=True, name="First")
+        second, joined = await self.join(room=created["room"], name="Second")
+        room = self.app["rooms"][created["room"]]
+        room["phase"] = "finished"
+        room["winner"] = "First"
+        await second.send_json({"type": "vote_map", "map": "ruins"})
+        state = await self.wait_for_state(first, lambda value: value.get("mapVotes", {}).get(joined["playerId"]) == "ruins")
+        self.assertEqual(len(state["mapChoices"]), 4)
+        await second.send_json({"type": "vote_map", "map": "garden"})
+        await self.wait_for_state(first, lambda value: value.get("mapVotes", {}).get(joined["playerId"]) == "garden")
+        await second.close()
+        await self.wait_for_state(first, lambda value: value["phase"] == "finished" and not value["mapVotes"])
 
     async def test_quick_join_bots_late_join_restart_and_cleanup(self):
         private, private_room = await self.join(create=True, name="Private")
@@ -1382,6 +1570,65 @@ class JuggernautTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(check_restart_votes(room, 0))
         self.assertEqual((room["phase"], room["restart_votes"]), ("playing", set()))
 
+    def test_map_voting_replacement_validation_and_private_restart(self):
+        room = self.make_voting_room(3)
+        first, second = room["players"]["p0"], room["players"]["p1"]
+        self.assertIsNone(vote_for_map(room, first, "ruins"))
+        self.assertIsNone(vote_for_map(room, first, "garden"))
+        self.assertIsNone(vote_for_map(room, second, "garden"))
+        self.assertIsNotNone(vote_for_map(room, first, ["ruins"]))
+        room["map_votes"]["gone"] = "ruins"
+        room["restart_votes"] = {"p0", "p1"}
+        self.assertTrue(check_restart_votes(room, 100))
+        self.assertEqual(room["map_id"], "garden")
+        self.assertEqual(room["map_votes"], {})
+        self.assertIsNotNone(vote_for_map(room, first, "ruins"))
+
+    def test_map_ties_are_random_and_no_votes_choose_another_map(self):
+        room = self.make_voting_room(2)
+        room["map_votes"] = {"p0": "garden", "p1": "ruins"}
+        with patch("slime_battle_server.random.choice", return_value="ruins") as choose:
+            choose_next_map(room)
+        self.assertCountEqual(choose.call_args.args[0], ["garden", "ruins"])
+        self.assertEqual(room["map_id"], "ruins")
+        with patch("slime_battle_server.random.choice", return_value="garden") as choose:
+            choose_next_map(room)
+        self.assertNotIn("ruins", choose.call_args.args[0])
+
+    def test_map_vote_applies_to_public_and_juggernaut_rounds(self):
+        for mode, public in (("normal", True), ("juggernaut", True), ("juggernaut", False)):
+            with self.subTest(mode=mode, public=public):
+                room = self.make_voting_room(2)
+                room.update({"mode": mode, "public": public, "map_votes": {"p0": "ruins"},
+                             "many_humans_since": None, "bot_fill_since": None, "finished_since": 100})
+                if public:
+                    update_public_room(room, 105)
+                else:
+                    room["restart_votes"] = {"p0"}
+                    check_restart_votes(room, 105)
+                self.assertEqual(room["map_id"], "ruins")
+                self.assertEqual(room["map_votes"], {})
+                self.assertEqual(room["phase"], "boss_pick" if mode == "juggernaut" else "playing")
+
+    def test_map_obstacles_block_players_and_projectiles_without_blocking_spawns(self):
+        room = self.make_voting_room(2)
+        room["map_id"] = "ruins"
+        player = room["players"]["p0"]
+        player["x"], player["y"] = 150, 100
+        move_player(room, player, 80, 0, 100)
+        self.assertEqual(player["x"], 150)
+        self.assertTrue(blocked_by_wall(room, player["id"], (150, 100), (230, 100), 8, 100))
+        self.assertFalse(blocked_by_wall(room, player["id"], (150, 250), (230, 250), 8, 100))
+        for mode in ("normal", "juggernaut"):
+            room["mode"] = mode
+            for map_id in MAPS:
+                room["map_id"] = map_id
+                for index in range(12):
+                    for wall in map_obstacles(room):
+                        distance = point_segment_distance(spawn_point(room, index),
+                                                          (wall["x1"], wall["y1"]), (wall["x2"], wall["y2"]))
+                        self.assertGreater(distance, 47)
+
     def test_leaving_players_votes_are_ignored_and_leaving_can_reach_half(self):
         room = self.make_voting_room(4)
         room["restart_votes"] = {"p0", "gone"}
@@ -1568,7 +1815,7 @@ class JuggernautTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.room["phase"], "boss_pick")
         update_boss_pick(self.room, 115)
         self.assertEqual(self.room["phase"], "playing")
-        self.assertIn(self.room["players"][boss_id]["slime"], ("juggernaut", "king"))
+        self.assertIn(self.room["players"][boss_id]["slime"], ("juggernaut", "king", "reaper"))
         begin_boss_round(self.room, 200)
         del self.room["players"][self.room["boss_id"]]
         update_boss_pick(self.room, 201)

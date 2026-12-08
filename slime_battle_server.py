@@ -24,6 +24,21 @@ SPAWNS = [
 ]
 MAX_PLAYERS = len(SPAWNS)
 BOSS_ARENA_SCALE = 1.5
+MAPS = {
+    "meadow": {"name": "Meadow", "floor": "#eaf5e9", "wall": "#738b6e", "segments": []},
+    "ruins": {"name": "Ruins", "floor": "#f0e8d8", "wall": "#8f7965", "segments": [
+        (200, 80, 200, 170), (600, 80, 600, 170),
+        (200, 330, 200, 420), (600, 330, 600, 420),
+    ]},
+    "crossroads": {"name": "Crossroads", "floor": "#e6eef7", "wall": "#617b9a", "segments": [
+        (400, 55, 400, 170), (400, 330, 400, 445),
+        (200, 250, 245, 250), (555, 250, 600, 250),
+    ]},
+    "garden": {"name": "Garden", "floor": "#e5f3ea", "wall": "#4c8b69", "segments": [
+        (200, 175, 340, 175), (460, 175, 600, 175),
+        (200, 325, 340, 325), (460, 325, 600, 325),
+    ]},
+}
 
 
 def arena_scale(room):
@@ -38,6 +53,17 @@ def arena_size(room):
 def spawn_point(room, index):
     scale = arena_scale(room)
     return SPAWNS[index][0] * scale, SPAWNS[index][1] * scale
+
+
+def map_obstacles(room):
+    scale = arena_scale(room)
+    segments = MAPS[room.get("map_id", "meadow")]["segments"]
+    return [
+        {"x1": x1 * scale, "y1": y1 * scale, "x2": x2 * scale, "y2": y2 * scale}
+        for x1, y1, x2, y2 in segments
+    ]
+
+
 HEAL_LIMIT = 3
 EFFECT_DURATION = 0.6
 CHARGE_TIME = 2
@@ -61,6 +87,12 @@ SLIMES = {
     "tank": {"name": "Tank", "color": "#b0804d", "specials": ["Ram"]},
     "ninja": {"name": "Ninja", "color": "#3b4256", "specials": ["Smoke Cloud", "Kunai Wave"]},
     "sniper": {"name": "Sniper", "color": "#c9a227", "specials": ["Scope"]},
+    "forest": {"name": "Forest", "color": "#558b46", "specials": ["Wood Thorns", "Mark of the Wild"]},
+    "water": {"name": "Water", "color": "#399acb", "specials": ["Tsunami Wave", "Rain Shower"]},
+    "shadow": {"name": "Shadow Weaver", "color": "#514665", "specials": ["Shadow Stealer", "Shadow Minion", "Shadow Ally"]},
+    "slingshot": {"name": "Slingshot", "color": "#d99b59", "specials": ["Slingshot", "Rock Slingshot"]},
+    "coal": {"name": "Coal", "color": "#55565b", "specials": ["Toxic Smoke", "Flaming Coals"]},
+    "demolition": {"name": "Demolition", "color": "#cb6245", "specials": ["Dynamite", "C4"]},
 }
 BOSSES = {
     "juggernaut": {
@@ -70,6 +102,10 @@ BOSSES = {
     "king": {
         "name": "King", "color": "#d4a72c", "hp": 500,
         "specials": ["Minion Summon", "Sword Rain", "Judgement of the King"],
+    },
+    "reaper": {
+        "name": "Reaper", "color": "#554260", "hp": 300,
+        "specials": ["Scythe Swing", "Rise of the Dead", "Life Leech"],
     },
 }
 SLIME_COLORS = {
@@ -86,13 +122,13 @@ SNIPER_SHOT_SPEED = BALL_SPEED * 4
 SNIPER_SHOT_DAMAGE = 20
 SNIPER_SCOPE_COOLDOWN = 8
 SNIPER_AIM_TURN_RATE = 1.6
-SMOKE_TIME = 7
+SMOKE_TIME = 2
 SMOKE_COOLDOWN = 12
 KUNAI_COUNT = 5
 KUNAI_SPREAD = math.radians(15)
-KUNAI_DAMAGE = 8
+KUNAI_DAMAGE = 3
 KUNAI_COOLDOWN = 10
-MAX_HP = {"ninja": 80, "tank": 200, "juggernaut": 400, "king": 500, "minion": 25}
+MAX_HP = {"ninja": 80, "tank": 200, "juggernaut": 400, "king": 500, "reaper": 300, "minion": 25}
 SLASH_STATS = {"knight": (70, 9), "tank": (55, 5), "juggernaut": (70, 8), "king": (75, 8)}
 FOLLOWING_SLASHERS = ("knight", "juggernaut", "king")
 BOSS_TEAM = 1
@@ -161,7 +197,7 @@ def new_player(player_id, name, slime_id, spawn, arena_width=ARENA_WIDTH):
         "slash_hits": set(),
         "slow_until": 0,
         "attack_ready": 0,
-        "special_ready": [0, 0, 0] if slime_id in BOSSES else [0, 0],
+        "special_ready": [0, 0, 0] if slime_id in BOSSES or slime_id == "shadow" else [0, 0],
         "heals_used": 0,
         "wall_charges": WALL_CHARGES,
         "effect": None,
@@ -182,6 +218,24 @@ def new_player(player_id, name, slime_id, spawn, arena_width=ARENA_WIDTH):
         "laser_until": 0,
         "laser_next": 0,
         "laser_ticks": 0,
+        "wild_until": 0,
+        "shadows": 0,
+        "shadow_held": False,
+        "shadow_next": 0,
+        "ability_charge_slot": None,
+        "ability_charge_started": None,
+        "burn_until": 0,
+        "burn_next": 0,
+        "burn_owner": None,
+        "burn_team": None,
+        "scythe_until": 0,
+        "scythe_hits": set(),
+        "launch_until": 0,
+        "launch_x": 0,
+        "launch_y": 0,
+        "launch_speed": 0,
+        "launch_bounces": 0,
+        "launch_hits": set(),
         "ws": None,
     }
 
@@ -240,6 +294,18 @@ def player_view(player, now):
         view["invisible"] = True
     if player["scoped"] and player["hp"] > 0:
         view["scoped"] = True
+    if player["wild_until"] > now and player["hp"] > 0:
+        view["wild"] = True
+    if player["slime"] == "shadow":
+        view["shadows"] = player["shadows"]
+        view["shadowBeam"] = player["shadow_held"] and player["hp"] > 0
+    if player["ability_charge_started"] is not None:
+        view["abilityCharge"] = min(1, max(0, (now - player["ability_charge_started"]) / 2))
+        view["abilityChargeSlot"] = player["ability_charge_slot"]
+    if player["scythe_until"] > now:
+        view["scytheProgress"] = 1 - (player["scythe_until"] - now) / 2
+    if player["burn_until"] > now and player["hp"] > 0:
+        view["burning"] = True
     if player["fly_until"] > now and player["hp"] > 0:
         view["flying"] = True
     if player["laser_until"] > now and player["hp"] > 0:
@@ -253,7 +319,7 @@ def hazard_view(hazard, now):
         progress = (now - hazard["land"]) / max(1e-6, hazard["until"] - hazard["land"])
     else:
         progress = (now - hazard["start"]) / max(1e-6, hazard["land"] - hazard["start"])
-    return {
+    view = {
         "kind": hazard["kind"],
         "x": round(hazard["x"], 1),
         "y": round(hazard["y"], 1),
@@ -261,10 +327,16 @@ def hazard_view(hazard, now):
         "progress": round(min(1, max(0, progress)), 3),
         "landed": landed,
     }
+    if "throw_until" in hazard and now < hazard["throw_until"]:
+        fraction = max(0, min(1, (now - hazard["start"]) / (hazard["throw_until"] - hazard["start"])))
+        view["x"] = round(hazard["from_x"] + (hazard["x"] - hazard["from_x"]) * fraction, 1)
+        view["y"] = round(hazard["from_y"] + (hazard["y"] - hazard["from_y"]) * fraction, 1)
+    return view
 
 
 def room_state(room):
     now = time.monotonic()
+    map_id = room.get("map_id", "meadow")
     state = {
         "type": "state",
         "public": room.get("public", False),
@@ -273,13 +345,16 @@ def room_state(room):
         "maxPlayers": MAX_PLAYERS,
         "teamCount": room.get("teamCount", 0),
         "hostId": room.get("hostId"),
+        "map": {"id": map_id, "name": MAPS[map_id]["name"], "floor": MAPS[map_id]["floor"],
+                "wall": MAPS[map_id]["wall"], "obstacles": map_obstacles(room)},
         "players": [player_view(player, now) for player in room["players"].values()],
         "walls": [
             {key: round(wall[key], 1) for key in ("x1", "y1", "x2", "y2")}
             for wall in room.get("walls", []) if wall["until"] > now
         ],
         "zones": [
-            {"x": round(zone["x"], 1), "y": round(zone["y"], 1), "radius": ZONE_RADIUS}
+            {"x": round(zone["x"], 1), "y": round(zone["y"], 1),
+             "radius": zone.get("radius", ZONE_RADIUS), "kind": zone.get("kind", "zone")}
             for zone in room.get("zones", []) if zone["until"] > now
         ],
         "projectiles": [
@@ -304,6 +379,9 @@ def room_state(room):
     if room["phase"] == "finished" and not room.get("public"):
         state["restartVoters"] = sorted(room.get("restart_votes", ()))
         state["restartNeeded"] = votes_needed(room)
+    if room["phase"] == "finished":
+        state["mapChoices"] = [{"id": key, "name": value["name"]} for key, value in MAPS.items()]
+        state["mapVotes"] = room.get("map_votes", {}).copy()
     hazards = [hazard_view(hazard, now) for hazard in room.get("hazards", [])]
     if hazards:
         state["hazards"] = hazards
@@ -363,7 +441,10 @@ def uses_teams(room):
 
 
 def is_ally(room, owner_id, owner_team, target):
-    return target["id"] == owner_id or (
+    owner = room["players"].get(owner_id)
+    owner_root = owner.get("owner", owner_id) if owner else owner_id
+    target_root = target.get("owner", target["id"])
+    return target_root == owner_root or (
         uses_teams(room)
         and owner_team is not None
         and target["team"] == owner_team
@@ -390,6 +471,8 @@ def update_slash(room, player, now):
     if room["phase"] != "playing" or player["hp"] <= 0 or player["slash_until"] <= now:
         return
     reach, damage = SLASH_STATS.get(player["slime"], (55, 5))
+    if player["slime"] == "forest" and player["wild_until"] > now:
+        damage *= 1.7
     for target in room["players"].values():
         if target["id"] in player["slash_hits"] or is_ally(room, player["id"], player["team"], target) or target["hp"] <= 0:
             continue
@@ -405,6 +488,11 @@ def update_slash(room, player, now):
 
 def attack(room, player, now):
     if room["phase"] != "playing" or player["hp"] <= 0 or player["attack_ready"] > now:
+        return
+    if player["slime"] == "shadow":
+        if not player["shadow_held"]:
+            player["shadow_held"] = True
+            player["shadow_next"] = now + 1
         return
     minion = player["slime"] == "minion"
     sniper = player["slime"] == "sniper"
@@ -422,6 +510,11 @@ def attack(room, player, now):
             if not is_ally(room, player["id"], player["team"], target) and math.hypot(target["x"] - player["x"], target["y"] - player["y"]) <= 65:
                 damage_player(target, 3, now, player["x"] - target["x"], player["y"] - target["y"])
         finish_if_one_left(room)
+    elif player["slime"] == "forest" and player["wild_until"] > now:
+        player["slash_until"] = now + 0.25
+        player["slash_x"], player["slash_y"] = unit_facing(player)
+        player["slash_hits"].clear()
+        update_slash(room, player, now)
     elif player["slime"] in SLASH_STATS:
         player["slash_until"] = now + 0.25
         player["slash_x"] = player["facing_x"]
@@ -429,13 +522,20 @@ def attack(room, player, now):
         player["slash_hits"].clear()
         update_slash(room, player, now)
     else:
-        fire_slime_ball(room, player, damage=10 if minion else 5)
+        damage = player.get("pellet_damage", 10) if minion else 5
+        fire_slime_ball(room, player, damage=damage)
+        if player["slime"] == "forest":
+            room["projectiles"][-1]["kind"] = "branch"
+        elif player["slime"] == "water":
+            room["projectiles"][-1]["kind"] = "droplet"
+        elif player["slime"] == "demolition":
+            room["projectiles"][-1].update({"kind": "explosive_ball", "damage": 7, "speed": 200})
 
 
 def finish_if_one_left(room):
     if room["phase"] != "playing":
         return
-    alive = [player for player in room["players"].values() if player["hp"] > 0]
+    alive = [player for player in room["players"].values() if player["hp"] > 0 and not player.get("minion")]
     if room.get("mode") == "juggernaut":
         boss = room["players"].get(room.get("boss_id"))
         boss_alive = boss is not None and boss["hp"] > 0
@@ -547,6 +647,23 @@ def summon_minions(room, player):
         room["players"][minion_id] = minion
 
 
+def summon_allies(room, player, count, hp, random_slimes=False, pellet_damage=10, speed=1):
+    fx, fy = unit_facing(player)
+    width, height = arena_size(room)
+    choices = [key for key in SLIMES if key != "shadow"]
+    for index in range(count):
+        angle = math.atan2(fy, fx) + 2 * math.pi * index / count
+        x = max(25, min(width - 25, player["x"] + math.cos(angle) * 55))
+        y = max(25, min(height - 25, player["y"] + math.sin(angle) * 55))
+        slime = random.choice(choices) if random_slimes else "minion"
+        ally_id = "minion-" + secrets.token_hex(8)
+        ally = new_player(ally_id, "Ally", slime, (x, y))
+        ally.update({"bot": True, "minion": True, "owner": player["id"], "team": player["team"],
+                     "spawn_index": None, "hp": hp, "max_hp": hp,
+                     "pellet_damage": pellet_damage, "summon_speed": speed})
+        room["players"][ally_id] = ally
+
+
 def start_sword_rain(room, player, now):
     add_hazard(room, "warn", player["x"], player["y"], RAIN_RADIUS, now, now + RAIN_WARNING, now + RAIN_WARNING)
     for index in range(RAIN_SWORDS):
@@ -627,6 +744,19 @@ def use_special(room, player, slot, now):
     slime_id = player["slime"]
     if slime_id == "tank" and slot != 1:
         return
+    if (slime_id == "slingshot" and slot in (1, 2)) or (slime_id == "reaper" and slot == 2):
+        if player["ability_charge_started"] is None:
+            player["ability_charge_started"] = now
+            player["ability_charge_slot"] = slot
+            player["dx"] = player["dy"] = 0
+        return
+    if slime_id == "shadow" and slot == 1:
+        if not player["shadow_held"]:
+            player["shadow_held"] = True
+            player["shadow_next"] = now + 1
+        return
+    if slime_id == "shadow" and slot in (2, 3) and player["shadows"] < (7 if slot == 2 else 20):
+        return
     if slime_id == "frost" and slot == 2 and player["heals_used"] >= HEAL_LIMIT:
         return
     if slime_id == "master" and slot == 2:
@@ -656,6 +786,75 @@ def use_special(room, player, slot, now):
     elif slime_id == "king" and slot == 3:
         judgement_of_the_king(room, player, now)
         cooldown = 20
+    elif slime_id == "reaper" and slot == 1:
+        player["scythe_until"] = now + 2
+        player["scythe_previous"] = -0.001
+        player["scythe_hits"].clear()
+        cooldown = 10
+    elif slime_id == "reaper" and slot == 3:
+        targets = [target for target in room["players"].values()
+                   if target["hp"] > 0 and not is_ally(room, player["id"], player["team"], target)
+                   and math.hypot(target["x"] - player["x"], target["y"] - player["y"]) <= 160]
+        if not targets:
+            return
+        target = min(targets, key=lambda target: math.hypot(target["x"] - player["x"], target["y"] - player["y"]))
+        old_hp = target["hp"]
+        damage_player(target, old_hp * 0.2, now, player["x"] - target["x"], player["y"] - target["y"])
+        player["hp"] = round(player["hp"] + old_hp - target["hp"], 2)
+        player["effect"] = {"kind": "leech", "x": target["x"], "y": target["y"], "until": now + EFFECT_DURATION}
+        cooldown = 15
+    elif slime_id == "forest" and slot == 1:
+        damage = 4 * (1.7 if player["wild_until"] > now else 1)
+        for direction in range(8):
+            for spread in (-0.12, 0, 0.12):
+                fire_weapon(room, player, direction * math.pi / 4 + spread, "thorn", damage, 340, 5, "#765032")
+    elif slime_id == "forest" and slot == 2:
+        player["wild_until"] = now + 7
+        cooldown = 23
+    elif slime_id == "water" and slot == 1:
+        fx, fy = unit_facing(player)
+        fire_weapon(room, player, math.atan2(fy, fx), "tsunami", 15, 320, 30, "#3fa9df")
+        room["projectiles"][-1].update({"pierce": True, "hit_ids": set(), "push": 80})
+        cooldown = 15
+    elif slime_id == "water" and slot == 2:
+        room["zones"].append({"owner": player["id"], "team": player["team"], "x": player["x"], "y": player["y"],
+                              "until": now + 10, "next_damage": {}, "kind": "rain", "radius": 140,
+                              "damage": 5, "interval": 0.5})
+        cooldown = 20
+    elif slime_id == "shadow" and slot in (2, 3):
+        cost = 7 if slot == 2 else 20
+        player["shadows"] -= cost
+        summon_allies(room, player, 1, 25 if slot == 2 else 40, random_slimes=slot == 3, pellet_damage=5)
+        cooldown = 1
+    elif slime_id == "coal" and slot == 1:
+        room["zones"].append({"owner": player["id"], "team": player["team"], "x": player["x"], "y": player["y"],
+                              "until": now + 5, "next_damage": {}, "kind": "toxic", "radius": 100,
+                              "damage": 3, "interval": 0.3})
+        cooldown = 12
+    elif slime_id == "coal" and slot == 2:
+        fx, fy = unit_facing(player)
+        for offset in (-0.2, 0, 0.2):
+            fire_weapon(room, player, math.atan2(fy, fx) + offset, "coal", 5, 350, 8, "#ec7135")
+            room["projectiles"][-1]["burn"] = True
+    elif slime_id == "demolition" and slot == 1:
+        fx, fy = unit_facing(player)
+        width, height = arena_size(room)
+        x = max(25, min(width - 25, player["x"] + fx * 110))
+        y = max(25, min(height - 25, player["y"] + fy * 110))
+        add_hazard(room, "dynamite", x, y,
+                   80, now, now + 2, now + 2.4, 15, player["id"], player["team"])
+        room["hazards"][-1].update({"from_x": player["x"], "from_y": player["y"], "throw_until": now + 0.5})
+        cooldown = 10
+    elif slime_id == "demolition" and slot == 2:
+        existing = next((hazard for hazard in room.get("hazards", [])
+                         if hazard["kind"] == "c4" and hazard["owner"] == player["id"]), None)
+        if existing:
+            existing.update({"land": now, "until": now + 0.4, "damage": 20})
+            cooldown = 15
+        else:
+            add_hazard(room, "c4", player["x"], player["y"], 90, now, now + 86400, now + 86400,
+                       0, player["id"], player["team"])
+            cooldown = 0
     elif slime_id == "bubble" and slot == 1:
         player["shield_until"] = now + 3
         cooldown = 14
@@ -786,6 +985,125 @@ def release_charge(room, player, now):
     player["special_ready"][1] = now + 8
 
 
+def release_ability(room, player, now):
+    started = player["ability_charge_started"]
+    slot = player["ability_charge_slot"]
+    player["ability_charge_started"] = None
+    player["ability_charge_slot"] = None
+    if started is None or room["phase"] != "playing" or player["hp"] <= 0:
+        return
+    held = max(0, now - started)
+    if player["slime"] == "reaper" and slot == 2:
+        if held >= 1:
+            summon_allies(room, player, 2, 30, random_slimes=True)
+        else:
+            summon_allies(room, player, 3, 25, speed=2)
+        player["special_ready"][1] = now + 15
+    elif player["slime"] == "slingshot" and slot in (1, 2):
+        progress = min(1, held / 2)
+        fx, fy = unit_facing(player)
+        if slot == 1:
+            player.update({"launch_until": now + 5, "launch_x": fx, "launch_y": fy,
+                           "launch_speed": 500 + 400 * progress, "launch_bounces": 1 + int(progress * 3),
+                           "launch_hits": set()})
+        else:
+            fire_weapon(room, player, math.atan2(fy, fx), "rock", 20, 600 + 400 * progress, 10, "#746b60")
+            room["projectiles"][-1].update({"bounces": 2, "hit_ids": set(), "expires": now + 5})
+        player["special_ready"][slot - 1] = now + 10
+
+
+def update_shadow(room, player, now):
+    if not player["shadow_held"] or player["hp"] <= 0:
+        return
+    while player["shadow_next"] <= now:
+        fx, fy = unit_facing(player)
+        start = (player["x"], player["y"])
+        end = (start[0] + fx * 400, start[1] + fy * 400)
+        targets = [target for target in room["players"].values()
+                   if target["hp"] > 0 and not is_ally(room, player["id"], player["team"], target)
+                   and point_segment_distance((target["x"], target["y"]), start, end) <= body_radius(target) + 8]
+        if targets:
+            player["shadows"] += 1
+        player["shadow_next"] += 1
+
+
+def update_scythe(room, player, now):
+    if player["scythe_until"] <= 0 or player["hp"] <= 0:
+        return
+    progress = min(1, max(0, 1 - (player["scythe_until"] - now) / 2))
+    angle = progress * 4 * math.pi
+    previous = player["scythe_previous"]
+    for target in room["players"].values():
+        if target["hp"] <= 0 or is_ally(room, player["id"], player["team"], target):
+            continue
+        dx, dy = target["x"] - player["x"], target["y"] - player["y"]
+        if math.hypot(dx, dy) > 85 + body_radius(target):
+            continue
+        target_angle = math.atan2(dy, dx) % (2 * math.pi)
+        for turn in (0, 1):
+            crossing = target_angle + turn * 2 * math.pi
+            key = (target["id"], turn)
+            if previous < crossing <= angle and key not in player["scythe_hits"]:
+                player["scythe_hits"].add(key)
+                damage_player(target, 20, now, -dx, -dy)
+    player["scythe_previous"] = angle
+    if progress >= 1:
+        player["scythe_until"] = 0
+    finish_if_one_left(room)
+
+
+def bounce_step(room, body, now, delta, radius, owner, team, bounds):
+    remaining = body["speed"] * delta
+    points = [(body["x"], body["y"])]
+    width, height = arena_size(room)
+    while remaining > 0:
+        step = min(remaining, 8)
+        remaining -= step
+        for axis, direction, maximum in (("x", "dx", width), ("y", "dy", height)):
+            start = (body["x"], body["y"])
+            value = body[axis] + body[direction] * step
+            end = (value, body["y"]) if axis == "x" else (body["x"], value)
+            blocked = value < bounds or value > maximum - bounds or blocked_by_wall(
+                room, owner, start, end, radius, now, allow_escape=True, owner_team=team)
+            if blocked:
+                if body["bounces"] <= 0:
+                    return points, False
+                body["bounces"] -= 1
+                body[direction] *= -1
+            else:
+                body[axis] = value
+                points.append((body["x"], body["y"]))
+    return points, True
+
+
+def update_launch(room, player, now, delta):
+    body = {"x": player["x"], "y": player["y"], "dx": player["launch_x"], "dy": player["launch_y"],
+            "speed": player["launch_speed"], "bounces": player["launch_bounces"]}
+    points, active = bounce_step(room, body, now, delta, body_radius(player), player["id"], player["team"], 25)
+    player["x"], player["y"] = body["x"], body["y"]
+    player["launch_x"], player["launch_y"], player["launch_bounces"] = body["dx"], body["dy"], body["bounces"]
+    for target in room["players"].values():
+        if target["hp"] <= 0 or target["id"] in player["launch_hits"] or is_ally(room, player["id"], player["team"], target):
+            continue
+        if any(point_segment_distance((target["x"], target["y"]), start, end) <= body_radius(player) + body_radius(target)
+               for start, end in zip(points, points[1:])):
+            player["launch_hits"].add(target["id"])
+            damage_player(target, 15, now, -body["dx"], -body["dy"])
+    if not active:
+        player["launch_until"] = 0
+    finish_if_one_left(room)
+
+
+def explode_ball(room, ball, now, x, y):
+    for target in room["players"].values():
+        if target["hp"] > 0 and not is_ally(room, ball["owner"], ball["team"], target) and math.hypot(
+                target["x"] - x, target["y"] - y) <= 55 + body_radius(target):
+            damage_player(target, ball["damage"], now, x - target["x"], y - target["y"])
+    owner = room["players"].get(ball["owner"])
+    if owner:
+        owner["effect"] = {"kind": "explosion", "x": x, "y": y, "until": now + EFFECT_DURATION}
+
+
 def point_segment_distance(point, start, end):
     dx, dy = end[0] - start[0], end[1] - start[1]
     length_squared = dx * dx + dy * dy
@@ -812,11 +1130,12 @@ def segment_distance(a, b, c, d):
 
 
 def blocked_by_wall(room, owner, start, end, radius, now, allow_escape=False, owner_team=None):
-    for wall in room["walls"]:
-        if wall["until"] <= now or wall["owner"] == owner:
-            continue
-        if room.get("teamCount", 0) and owner_team is not None and owner_team == wall.get("team"):
-            continue
+    active_walls = [
+        wall for wall in room["walls"]
+        if wall["until"] > now and wall["owner"] != owner
+        and not (room.get("teamCount", 0) and owner_team is not None and owner_team == wall.get("team"))
+    ]
+    for wall in map_obstacles(room) + active_walls:
         wall_start = (wall["x1"], wall["y1"])
         wall_end = (wall["x2"], wall["y2"])
         limit = radius + WALL_HALF_THICKNESS
@@ -870,7 +1189,7 @@ def move_player(room, player, dx, dy, now):
 
 
 def body_radius(player):
-    return SLIME_RADIUS * 2 if player["slime"] in ("juggernaut", "king") else SLIME_RADIUS
+    return SLIME_RADIUS * 2 if player["slime"] in BOSSES else SLIME_RADIUS
 
 
 def player_speed(player, now):
@@ -879,28 +1198,38 @@ def player_speed(player, now):
         speed *= 2 if player["invisible_until"] > now else NINJA_SPEED
     elif player["slime"] == "tank":
         speed *= 0.75
-    elif player["slime"] in ("juggernaut", "king"):
+    elif player["slime"] in BOSSES:
         speed *= 0.7
     elif player["slime"] == "minion":
         speed *= 0.8
+    if player["wild_until"] > now:
+        speed *= 1.6
+    speed *= player.get("summon_speed", 1)
     return speed * 2 if player["ram_until"] > now else speed
 
 
 def update_zones(room, now):
-    room["zones"] = [zone for zone in room["zones"] if zone["until"] > now]
     for zone in room["zones"]:
+        if "kind" not in zone and zone["until"] <= now:
+            continue
         inside = set()
         for player in room["players"].values():
             if is_ally(room, zone["owner"], zone["team"], player) or player["hp"] <= 0:
                 continue
-            if math.hypot(player["x"] - zone["x"], player["y"] - zone["y"]) > ZONE_RADIUS:
+            if math.hypot(player["x"] - zone["x"], player["y"] - zone["y"]) > zone.get("radius", ZONE_RADIUS):
                 continue
             inside.add(player["id"])
-            next_damage = zone["next_damage"].setdefault(player["id"], now + 0.5)
-            if now >= next_damage:
-                damage_player(player, 5, now, zone["x"] - player["x"], zone["y"] - player["y"])
-                zone["next_damage"][player["id"]] = now + 0.5
+            interval = zone.get("interval", 0.5)
+            next_damage = zone["next_damage"].setdefault(player["id"], now + interval)
+            while next_damage <= min(now, zone["until"]) and player["hp"] > 0:
+                damage_player(player, zone.get("damage", 5), now, zone["x"] - player["x"], zone["y"] - player["y"])
+                if "kind" not in zone:
+                    next_damage = now + interval
+                    break
+                next_damage += interval
+            zone["next_damage"][player["id"]] = next_damage
         zone["next_damage"] = {key: value for key, value in zone["next_damage"].items() if key in inside}
+    room["zones"] = [zone for zone in room["zones"] if zone["until"] > now]
     finish_if_one_left(room)
 
 
@@ -913,6 +1242,7 @@ def reset_player(room, player, slime_id):
 
 
 def restart_round(room):
+    room["players"] = {key: player for key, player in room["players"].items() if not player.get("minion")}
     room["projectiles"] = []
     room["walls"] = []
     room["zones"] = []
@@ -932,6 +1262,30 @@ def votes_needed(room):
     return max(1, (len(human_players(room)) + 1) // 2)
 
 
+def vote_for_map(room, player, map_id):
+    if room["phase"] != "finished":
+        return "You can vote for a map after the round."
+    if not isinstance(map_id, str) or map_id not in MAPS:
+        return "Choose an available map."
+    if player.get("bot") or player.get("minion"):
+        return "Only players can vote for a map."
+    room.setdefault("map_votes", {})[player["id"]] = map_id
+    return None
+
+
+def choose_next_map(room):
+    humans = {player["id"] for player in human_players(room) if not player.get("minion")}
+    votes = [map_id for player_id, map_id in room.get("map_votes", {}).items()
+             if player_id in humans and map_id in MAPS]
+    if votes:
+        most_votes = max(votes.count(map_id) for map_id in MAPS)
+        candidates = [map_id for map_id in MAPS if votes.count(map_id) == most_votes]
+    else:
+        candidates = [map_id for map_id in MAPS if map_id != room.get("map_id", "meadow")]
+    room["map_id"] = random.choice(candidates)
+    room["map_votes"] = {}
+
+
 def check_restart_votes(room, now):
     if room["phase"] != "finished" or room.get("public"):
         return False
@@ -940,6 +1294,7 @@ def check_restart_votes(room, now):
     votes.intersection_update(humans)
     if len(votes) < votes_needed(room) or len(room["players"]) < 2:
         return False
+    choose_next_map(room)
     if room.get("mode") == "juggernaut":
         begin_boss_round(room, now)
     else:
@@ -1045,7 +1400,7 @@ def add_public_bot(room):
 
 def update_public_room(room, now):
     humans = sum(not player.get("bot", False) for player in room["players"].values())
-    bots = [player for player in room["players"].values() if player.get("bot", False)]
+    bots = [player for player in room["players"].values() if player.get("bot", False) and not player.get("minion")]
     if humans >= 4:
         if room["many_humans_since"] is None:
             room["many_humans_since"] = now
@@ -1075,6 +1430,7 @@ def update_public_room(room, now):
         if room["finished_since"] is None:
             room["finished_since"] = now
         elif now - room["finished_since"] >= PUBLIC_RESTART_WAIT:
+            choose_next_map(room)
             if room.get("mode") == "juggernaut":
                 room["phase"] = "waiting"
                 start_public_round(room, now)
@@ -1244,6 +1600,8 @@ async def websocket_handler(request):
                     "many_humans_since": None,
                     "bot_fill_since": None,
                     "finished_since": None,
+                    "map_id": "meadow",
+                    "map_votes": {},
                 }
                 request.app["rooms"][room_code] = room
             elif not quick_join:
@@ -1333,7 +1691,7 @@ async def websocket_handler(request):
                 dy /= length
             player["dx"] = dx
             player["dy"] = dy
-            if (dx != 0 or dy != 0) and not player["scoped"]:
+            if (dx != 0 or dy != 0) and not player["scoped"] and player["ability_charge_started"] is None:
                 player["facing_x"] = dx
                 player["facing_y"] = dy
         elif data.get("type") == "attack" and room["phase"] == "playing":
@@ -1342,10 +1700,18 @@ async def websocket_handler(request):
             use_special(room, player, data.get("slot"), time.monotonic())
         elif data.get("type") == "release_charge":
             release_charge(room, player, time.monotonic())
+        elif data.get("type") == "release_ability":
+            release_ability(room, player, time.monotonic())
+        elif data.get("type") == "release_shadow":
+            player["shadow_held"] = False
         elif data.get("type") == "boss_pick":
             choose_boss(room, player_id, data.get("boss"))
         elif data.get("type") == "profile":
             error = update_profile(room, player, data)
+            if error:
+                await send_notice(ws, error)
+        elif data.get("type") == "vote_map":
+            error = vote_for_map(room, player, data.get("map"))
             if error:
                 await send_notice(ws, error)
         elif data.get("type") == "restart" and room["phase"] == "finished":
@@ -1359,6 +1725,9 @@ async def websocket_handler(request):
 
     if room is not None:
         player = room["players"].pop(player_id, None)
+        for ally_id in [key for key, ally in room["players"].items() if ally.get("owner") == player_id]:
+            del room["players"][ally_id]
+        room.get("map_votes", {}).pop(player_id, None)
         if player is not None:
             task = player.get("state_send_task")
             if task is not None:
@@ -1402,6 +1771,16 @@ async def game_loop(app):
                         update_bot(room, player, now)
                         if room["phase"] == "finished":
                             break
+                    if room["phase"] == "playing" and player["launch_until"] > now:
+                        update_launch(room, player, now, delta)
+                        if room["phase"] == "finished":
+                            break
+                        continue
+                    if room["phase"] == "playing" and player["ability_charge_started"] is not None:
+                        if player["slime"] == "slingshot":
+                            angle = math.atan2(player["facing_y"], player["facing_x"]) + player["dx"] * SNIPER_AIM_TURN_RATE * delta
+                            player["facing_x"], player["facing_y"] = math.cos(angle), math.sin(angle)
+                        continue
                     if room["phase"] == "playing" and player["fly_until"] > now:
                         fly_step(room, player, now, delta)
                         if room["phase"] == "finished":
@@ -1426,6 +1805,13 @@ async def game_loop(app):
                     if player["slime"] in FOLLOWING_SLASHERS and player["slash_until"] > now:
                         update_slash(room, player, now)
                     update_laser(room, player, now)
+                    update_shadow(room, player, now)
+                    update_scythe(room, player, now)
+                    while player["burn_next"] and player["burn_next"] <= min(now, player["burn_until"]) and player["hp"] > 0:
+                        damage_player(player, 3, now, 0, 0)
+                        player["burn_next"] += 1
+                    if player["burn_until"] <= now:
+                        player["burn_next"] = 0
                 update_hazards(room, now)
 
             if room["phase"] == "playing":
@@ -1439,41 +1825,63 @@ async def game_loop(app):
                 remaining = []
                 for ball in room["projectiles"]:
                     start = (ball["x"], ball["y"])
-                    ball["x"] += ball["dx"] * ball["speed"] * delta
-                    ball["y"] += ball["dy"] * ball["speed"] * delta
-                    if blocked_by_wall(room, ball["owner"], start, (ball["x"], ball["y"]), ball.get("radius", BALL_RADIUS), now, owner_team=ball["team"]):
-                        continue
+                    active = True
+                    if ball.get("kind") == "rock":
+                        points, active = bounce_step(room, ball, now, delta, ball["radius"], ball["owner"], ball["team"], ball["radius"])
+                        if now >= ball["expires"]:
+                            continue
+                    else:
+                        ball["x"] += ball["dx"] * ball["speed"] * delta
+                        ball["y"] += ball["dy"] * ball["speed"] * delta
+                        points = [start, (ball["x"], ball["y"])]
+                        if blocked_by_wall(room, ball["owner"], start, (ball["x"], ball["y"]), ball.get("radius", BALL_RADIUS), now, owner_team=ball["team"]):
+                            if ball.get("kind") == "explosive_ball":
+                                explode_ball(room, ball, now, ball["x"], ball["y"])
+                            continue
                     pierce = ball.get("pierce", False)
                     hits = []
                     for target in room["players"].values():
                         if is_ally(room, ball["owner"], ball["team"], target) or target["hp"] <= 0:
                             continue
-                        if pierce and target["id"] in ball["hit_ids"]:
+                        if (pierce or ball.get("kind") == "rock") and target["id"] in ball["hit_ids"]:
                             continue
                         hit_radius = 27 if ball.get("radius", BALL_RADIUS) == BALL_RADIUS else SLIME_RADIUS + ball["radius"]
                         if target.get("minion"):
                             hit_radius -= 8
                         hit_radius += body_radius(target) - SLIME_RADIUS
-                        if math.hypot(target["x"] - ball["x"], target["y"] - ball["y"]) <= hit_radius:
+                        hit = (any(point_segment_distance((target["x"], target["y"]), a, b) <= hit_radius
+                                   for a, b in zip(points, points[1:])) if ball.get("kind") == "rock"
+                               else math.hypot(target["x"] - ball["x"], target["y"] - ball["y"]) <= hit_radius)
+                        if hit:
                             hits.append(target)
                             if not pierce:
                                 break
                     for hit in hits:
-                        damage_player(hit, ball["damage"], now, -ball["dx"], -ball["dy"])
+                        if ball.get("kind") == "explosive_ball":
+                            explode_ball(room, ball, now, hit["x"], hit["y"])
+                        else:
+                            damage_player(hit, ball["damage"], now, -ball["dx"], -ball["dy"])
+                        if ball.get("burn") and hit["hp"] > 0:
+                            hit["burn_until"], hit["burn_next"] = now + 3, now + 1
+                            hit["burn_owner"], hit["burn_team"] = ball["owner"], ball["team"]
+                        if ball.get("push") and hit["hp"] > 0:
+                            move_player(room, hit, ball["dx"] * ball["push"], ball["dy"] * ball["push"], now)
                         shooter = room["players"].get(ball["owner"])
                         if shooter is not None:
                             shooter["invisible_until"] = 0
                         if ball["slow"] > 0 and hit["hp"] > 0:
                             hit["slow_until"] = now + ball["slow"]
-                        if pierce:
+                        if pierce or ball.get("kind") == "rock":
                             ball["hit_ids"].add(hit["id"])
                     arena_width, arena_height = arena_size(room)
-                    if (not hits or pierce) and 0 <= ball["x"] <= arena_width and 0 <= ball["y"] <= arena_height:
+                    if active and (not hits or pierce or ball.get("kind") == "rock") and 0 <= ball["x"] <= arena_width and 0 <= ball["y"] <= arena_height:
                         remaining.append(ball)
                 room["projectiles"] = remaining
                 finish_if_one_left(room)
 
-            for minion_id in [key for key, other in room["players"].items() if other.get("minion") and other["hp"] <= 0]:
+            for minion_id in [key for key, other in room["players"].items() if other.get("minion") and
+                              (other["hp"] <= 0 or other.get("owner") not in room["players"] or
+                               room["players"][other["owner"]]["hp"] <= 0)]:
                 del room["players"][minion_id]
             await broadcast(room)
         await asyncio.sleep(max(0, TICK_INTERVAL - (time.monotonic() - now)))

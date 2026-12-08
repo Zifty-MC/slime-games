@@ -164,8 +164,8 @@
       <article class="slime-choice" data-choice="ninja">
         <h3>Ninja</h3>
         <p>80 health and 1.4 times normal speed. Attack: throw a slime ball for 5 damage.</p>
-        <p>Special 1: Smoke Cloud makes you invisible for 7 seconds and doubles your speed. You become visible if you take damage or deal damage. Cooldown: 12 seconds.</p>
-        <p>Special 2: Throw a wave of 5 kunai for 8 damage each. Cooldown: 10 seconds.</p>
+        <p>Special 1: Smoke Cloud makes you invisible for 2 seconds and doubles your speed. You become visible if you take damage or deal damage. Cooldown: 12 seconds.</p>
+        <p>Special 2: Throw a wave of 5 kunai for 3 damage each. Cooldown: 10 seconds.</p>
         <button type="button" data-pick="ninja">Choose Ninja</button>
       </article>
       <article class="slime-choice" data-choice="sniper">
@@ -173,6 +173,42 @@
         <p>Attack: a fast slime ball (3 times normal speed) for 2 damage, with a longer cooldown.</p>
         <p>Special: Scope (Q). You stop moving and a red aim line appears that only you can see. Press A/D or the left/right arrows to turn it, then press Space to fire a slime ball at 4 times normal speed for 20 damage. A shine glows around you while scoped. Press Q again to cancel. Cooldown after a shot: 8 seconds.</p>
         <button type="button" data-pick="sniper">Choose Sniper</button>
+      </article>
+      <article class="slime-choice" data-choice="forest">
+        <h3>Forest Slime</h3>
+        <p>100 health. Attack: shoots branches for 5 damage.</p>
+        <p>Q: 3 wood thorns in each of 8 directions, 4 damage each. E: Mark of the Wild gives 1.7× damage and 1.6× speed for 7 seconds, and changes branches into scratches. Cooldown: 23 seconds.</p>
+        <button type="button" data-pick="forest">Choose Forest</button>
+      </article>
+      <article class="slime-choice" data-choice="water">
+        <h3>Water Slime</h3>
+        <p>100 health. Attack: shoots water droplets for 5 damage.</p>
+        <p>Q: Tsunami deals 15 damage and pushes enemies (15s cooldown). E: Rain deals 5 damage every half-second for 10 seconds (recharges 10 seconds after it ends).</p>
+        <button type="button" data-pick="water">Choose Water</button>
+      </article>
+      <article class="slime-choice" data-choice="shadow">
+        <h3>Shadow Weaver</h3>
+        <p>Hold Space or Q to steal one shadow per second from an enemy in your beam; it does no damage.</p>
+        <p>E: summon a 25 HP minion for 7 shadows. R: summon a random 40 HP allied slime for 20 shadows.</p>
+        <button type="button" data-pick="shadow">Choose Shadow Weaver</button>
+      </article>
+      <article class="slime-choice" data-choice="slingshot">
+        <h3>Slingshot Slime</h3>
+        <p>Hold Q or E for up to 2 seconds, aim with left/right, then release.</p>
+        <p>Q launches you for 15 damage and up to 4 bounces. E launches a 20-damage rock that bounces twice. Each enemy is hit once per launch.</p>
+        <button type="button" data-pick="slingshot">Choose Slingshot</button>
+      </article>
+      <article class="slime-choice" data-choice="coal">
+        <h3>Coal Slime</h3>
+        <p>Q: Toxic smoke lasts 5 seconds and deals 3 damage every 0.3 seconds (12s cooldown).</p>
+        <p>E: Flaming coals deal 5 damage and burn for 3 damage per second for 3 seconds (8s cooldown).</p>
+        <button type="button" data-pick="coal">Choose Coal</button>
+      </article>
+      <article class="slime-choice" data-choice="demolition">
+        <h3>Demolition Slime</h3>
+        <p>Attack: a slower exploding ball for 7 damage.</p>
+        <p>Q: Dynamite explodes after 2 seconds for 15 damage (10s cooldown). E: place C4, then press E again to detonate for 20 damage (15s cooldown).</p>
+        <button type="button" data-pick="demolition">Choose Demolition</button>
       </article>
     </div>
 
@@ -201,9 +237,10 @@
     </div>
     <details class="help">
       <summary>How does Juggernaut mode work?</summary>
-      <p>Each round, a different player becomes the boss, and everyone else teams up against them. The boss chooses one of two forms:</p>
+      <p>Each round, a different player becomes the boss, and everyone else teams up against them. The boss chooses one of three forms:</p>
       <p><strong>Juggernaut (400 health)</strong> — Fly (Q): charge forward very fast with poor turning; anything hit takes 30 damage; 10s cooldown. Shockwave Punch (E): a 30-damage punch that sends a shockwave forward for 15 damage. Laser Eyes (R): lasers fire forward for 3 seconds, 10 damage per second to anyone in them, and they turn with you.</p>
       <p><strong>King (500 health)</strong> — Minion Summon (Q): 2 small slimes with 25 health that shoot 10-damage pellets every second. Sword Rain (E): a red circle flashes, then 10 swords fall for 25–30 damage each. Judgement of the King (R): arrows, spears and sword slams all go off at once.</p>
+      <p><strong>Reaper (300 health)</strong> — Scythe Swing (Q): circles twice for 20 damage per hit. Rise of the Dead (E): tap for 3 fast minions, or hold for 2 random allies with 30 health. Life Leech (R): steal 20% of a nearby enemy's current health, even above 300 health.</p>
       <p>The host starts the battle from the lobby. Everyone gets a different turn as boss before it repeats.</p>
     </details>
     <p class="status" id="lobby-status" aria-live="polite">Choose a slime, then quick join or create or join a private room.</p>
@@ -221,9 +258,16 @@
     <div class="team-controls" id="boss-controls" hidden>
       <button type="button" data-boss="juggernaut">Become the Juggernaut (400 HP)</button>
       <button type="button" data-boss="king">Become the King (500 HP)</button>
+      <button type="button" data-boss="reaper">Become the Reaper (300 HP)</button>
     </div>
     <p class="help" id="team-roster"></p>
     <p class="status" id="game-notice" aria-live="polite"></p>
+    <p class="help" id="map-name"></p>
+    <div class="team-controls" id="map-voting" hidden>
+      <span>Vote for the next map:</span>
+      <div id="map-buttons" class="team-controls"></div>
+      <span>Vote before Play again or the public countdown ends. Most votes wins; ties are random. No votes? A different map is chosen randomly.</span>
+    </div>
     <div class="team-controls" id="profile-controls" hidden>
       <label>Next round slime: <select id="profile-slime"></select></label>
       <label>Name: <input id="profile-name" type="text" maxlength="16"></label>
@@ -251,8 +295,15 @@
       tank: { name: "Tank", color: "#b0804d", specials: ["Ram"] },
       ninja: { name: "Ninja", color: "#3b4256", specials: ["Smoke Cloud", "Kunai Wave"] },
       sniper: { name: "Sniper", color: "#c9a227", specials: ["Scope"] },
+      forest: { name: "Forest", color: "#558b46", specials: ["Wood Thorns", "Mark of the Wild"] },
+      water: { name: "Water", color: "#399acb", specials: ["Tsunami Wave", "Rain Shower"] },
+      shadow: { name: "Shadow Weaver", color: "#514665", specials: ["Shadow Stealer", "Shadow Minion", "Shadow Ally"] },
+      slingshot: { name: "Slingshot", color: "#d99b59", specials: ["Slingshot", "Rock Slingshot"] },
+      coal: { name: "Coal", color: "#55565b", specials: ["Toxic Smoke", "Flaming Coals"] },
+      demolition: { name: "Demolition", color: "#cb6245", specials: ["Dynamite", "C4"] },
       juggernaut: { name: "Juggernaut", color: "#c4453f", specials: ["Fly", "Shockwave Punch", "Laser Eyes"] },
       king: { name: "King", color: "#d4a72c", specials: ["Minion Summon", "Sword Rain", "Judgement of the King"] },
+      reaper: { name: "Reaper", color: "#554260", specials: ["Scythe Swing", "Rise of the Dead", "Life Leech"] },
       minion: { name: "Minion", color: "#9bbf3a", specials: [] },
     };
 
@@ -269,6 +320,9 @@
     const teamRoster = document.querySelector("#team-roster");
     const startButton = document.querySelector("#start-button");
     const gameNotice = document.querySelector("#game-notice");
+    const mapName = document.querySelector("#map-name");
+    const mapVoting = document.querySelector("#map-voting");
+    const mapButtons = document.querySelector("#map-buttons");
     const canvas = document.querySelector("#arena");
     const context = canvas.getContext("2d");
     const specialOneButton = document.querySelector("#special-one");
@@ -290,6 +344,7 @@
     let playerId = null;
     let connectionError = false;
     let chargeHeld = false;
+    let abilityHeldSlot = null;
     const pressedKeys = new Set();
     const displayedPlayers = new Map();
     const movementKeys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyW", "KeyA", "KeyS", "KeyD"];
@@ -321,6 +376,7 @@
 
       connectionError = false;
       chargeHeld = false;
+      abilityHeldSlot = null;
       gameState = null;
       gameNotice.textContent = "";
       displayedPlayers.clear();
@@ -390,6 +446,7 @@
       gameState = null;
       playerId = null;
       chargeHeld = false;
+      abilityHeldSlot = null;
       pressedKeys.clear();
       gamePanel.hidden = true;
       lobby.hidden = false;
@@ -419,13 +476,37 @@
       }
 
       const aliveCount = gameState.players.filter(function (player) {
-        return player.hp > 0;
+        return player.hp > 0 && !player.isMinion;
       }).length;
       const teamMode = gameState.teamCount > 0;
       const juggernaut = gameState.mode === "juggernaut";
       const isHost = gameState.hostId === playerId;
       const voters = gameState.restartVoters || [];
       const iVoted = voters.indexOf(playerId) !== -1;
+      mapName.textContent = "Map: " + gameState.map.name;
+      mapVoting.hidden = gameState.phase !== "finished";
+      if (!mapVoting.hidden) {
+        const votes = gameState.mapVotes;
+        if (mapButtons.children.length !== gameState.mapChoices.length) {
+          mapButtons.replaceChildren();
+          gameState.mapChoices.forEach(function (choice) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.dataset.map = choice.id;
+            button.addEventListener("click", function () {
+              send({ type: "vote_map", map: choice.id });
+            });
+            mapButtons.appendChild(button);
+          });
+        }
+        gameState.mapChoices.forEach(function (choice, index) {
+          const button = mapButtons.children[index];
+          const count = Object.values(votes).filter(function (vote) { return vote === choice.id; }).length;
+          const selected = votes[playerId] === choice.id;
+          button.textContent = choice.name + " (" + count + ")" + (selected ? " ✓" : "");
+          button.setAttribute("aria-pressed", String(selected));
+        });
+      }
       restartButton.hidden = gameState.public || gameState.phase !== "finished";
       restartButton.disabled = iVoted;
       restartButton.textContent = (iVoted ? "Waiting for others" : "Play again") +
@@ -468,7 +549,7 @@
       if (juggernaut) {
         startButton.disabled = gameState.players.length < 2;
         teamRoster.textContent = boss ? "Boss: " + boss.name + " | Heroes: " + gameState.players.filter(function (player) {
-          return player.id !== boss.id;
+          return player.id !== boss.id && !player.isMinion;
         }).map(function (player) { return player.name; }).join(", ") : "";
       } else if (teamMode && myPlayer) {
         if (teamChoice.options.length !== gameState.teamCount + 1) {
@@ -490,6 +571,7 @@
       }
       if (myPlayer) {
         if (myPlayer.spectator) gameStatus.textContent += " You joined late and are watching until the next round.";
+        if (myPlayer.slime === "shadow") gameStatus.textContent += " Shadows: " + myPlayer.shadows;
         const info = slimeInfo[myPlayer.slime];
         const unavailable = gameState.phase !== "playing" || myPlayer.hp <= 0;
         const healUsedUp = myPlayer.slime === "frost" && myPlayer.healsLeft === 0;
@@ -500,12 +582,18 @@
           (myPlayer.attackCooldown > 0 ? myPlayer.attackCooldown.toFixed(1) + "s" : "Ready");
         specialOneButton.textContent = info.specials[0] + " (Q): " + cooldownLabel(myPlayer.specialCooldowns[0]) +
           (myPlayer.slime === "zone" ? " (" + myPlayer.wallCharges + "/2 walls)" : "");
+        if (myPlayer.abilityChargeSlot === 1) {
+          specialOneButton.textContent = info.specials[0] + " (Q): Charging " + Math.round(myPlayer.abilityCharge * 100) + "%";
+        }
         specialTwoButton.hidden = info.specials.length < 2;
         if (!specialTwoButton.hidden) {
           specialTwoButton.textContent = info.specials[1] + " (E): " +
             (myPlayer.chargeProgress !== null ? "Charging " + Math.round(myPlayer.chargeProgress * 100) + "%" :
               healUsedUp ? "No heals left" : cooldownLabel(myPlayer.specialCooldowns[1])) +
             (myPlayer.slime === "frost" ? " (" + myPlayer.healsLeft + "/3 left)" : "");
+          if (myPlayer.abilityChargeSlot === 2) {
+            specialTwoButton.textContent = info.specials[1] + " (E): Charging " + Math.round(myPlayer.abilityCharge * 100) + "%";
+          }
         }
         specialOneButton.disabled = unavailable || myPlayer.specialCooldowns[0] > 0;
         specialTwoButton.disabled = specialTwoButton.hidden || unavailable || myPlayer.specialCooldowns[1] > 0 || healUsedUp;
@@ -570,21 +658,55 @@
         canvas.height = arenaHeight;
       }
       context.clearRect(0, 0, canvas.width, canvas.height);
-      context.fillStyle = "#eaf5e9";
+      context.fillStyle = gameState ? gameState.map.floor : "#eaf5e9";
       context.fillRect(0, 0, canvas.width, canvas.height);
 
       if (!gameState) {
         return;
       }
 
+      gameState.map.obstacles.forEach(function (wall) {
+        context.beginPath();
+        context.strokeStyle = gameState.map.wall;
+        context.lineWidth = 6;
+        context.lineCap = "round";
+        context.moveTo(wall.x1, wall.y1);
+        context.lineTo(wall.x2, wall.y2);
+        context.stroke();
+        context.lineCap = "butt";
+      });
+
       gameState.zones.forEach(function (zone) {
         context.beginPath();
-        context.fillStyle = "#a265d633";
-        context.strokeStyle = "#8b44c1";
+        context.fillStyle = { rain: "#39a9e755", toxic: "#616d4266" }[zone.kind] || "#a265d633";
+        context.strokeStyle = { rain: "#2685bc", toxic: "#606f35" }[zone.kind] || "#8b44c1";
         context.lineWidth = 3;
         context.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2);
         context.fill();
         context.stroke();
+        if (zone.kind === "rain") {
+          context.strokeStyle = "#2685bc";
+          context.lineWidth = 2;
+          for (let i = 0; i < 24; i++) {
+            const angle = i * 2.4;
+            const distance = zone.radius * Math.sqrt((i + 1) / 25);
+            const x = zone.x + Math.cos(angle) * distance;
+            const y = zone.y + Math.sin(angle) * distance;
+            context.beginPath();
+            context.moveTo(x, y - 5);
+            context.lineTo(x - 3, y + 5);
+            context.stroke();
+          }
+        } else if (zone.kind === "toxic") {
+          context.fillStyle = "#6c774c55";
+          for (let i = 0; i < 6; i++) {
+            const angle = i * Math.PI / 3 + now / 1800;
+            context.beginPath();
+            context.arc(zone.x + Math.cos(angle) * zone.radius * 0.55,
+                        zone.y + Math.sin(angle) * zone.radius * 0.55, zone.radius * 0.3, 0, Math.PI * 2);
+            context.fill();
+          }
+        }
       });
 
       gameState.walls.forEach(function (wall) {
@@ -600,7 +722,17 @@
 
       (gameState.hazards || []).forEach(function (hazard) {
         context.save();
-        if (hazard.kind === "warn" || (hazard.kind === "slam" && !hazard.landed)) {
+        if (hazard.kind === "dynamite" || hazard.kind === "c4") {
+          context.fillStyle = hazard.landed ? "#ff8b38" : "#c93939";
+          context.globalAlpha = hazard.landed ? 1 - hazard.progress : 0.9;
+          if (hazard.landed) {
+            context.beginPath();
+            context.arc(hazard.x, hazard.y, hazard.radius, 0, Math.PI * 2);
+            context.fill();
+          } else {
+            context.fillRect(hazard.x - 12, hazard.y - 5, 24, 10);
+          }
+        } else if (hazard.kind === "warn" || (hazard.kind === "slam" && !hazard.landed)) {
           const flash = 0.5 + 0.5 * Math.sin(hazard.progress * Math.PI * (hazard.kind === "warn" ? 10 : 6));
           context.globalAlpha = 0.15 + 0.3 * flash;
           context.fillStyle = "#e03b3b";
@@ -670,7 +802,19 @@
 
       gameState.projectiles.forEach(function (ball) {
         context.beginPath();
-        if (ball.kind === "arrow") {
+        if (ball.kind === "branch" || ball.kind === "thorn") {
+          context.strokeStyle = "#765032";
+          context.lineWidth = ball.kind === "branch" ? 5 : 3;
+          context.moveTo(ball.x - ball.dx * 12, ball.y - ball.dy * 12);
+          context.lineTo(ball.x + ball.dx * 12, ball.y + ball.dy * 12);
+          context.stroke();
+        } else if (ball.kind === "tsunami") {
+          context.strokeStyle = ball.color;
+          context.lineWidth = 9;
+          const angle = Math.atan2(ball.dy, ball.dx);
+          context.arc(ball.x, ball.y, ball.radius, angle - 1.2, angle + 1.2);
+          context.stroke();
+        } else if (ball.kind === "arrow") {
           context.strokeStyle = ball.color;
           context.lineWidth = 3;
           context.moveTo(ball.x - ball.dx * 12, ball.y - ball.dy * 12);
@@ -743,7 +887,7 @@
           context.fill();
           context.globalAlpha = 1;
         }
-        const bodyRadius = player.isMinion ? 14 : (player.slime === "juggernaut" || player.slime === "king") ? 44 : 22;
+        const bodyRadius = player.isMinion ? 14 : (player.slime === "juggernaut" || player.slime === "king" || player.slime === "reaper") ? 44 : 22;
         if (player.flying) {
           context.strokeStyle = "#ff9f43";
           context.lineWidth = 8;
@@ -805,6 +949,52 @@
             context.lineTo(x + player.facing_x * 1400, y + player.facing_y * 1400);
             context.stroke();
           }
+          if (player.wild) {
+            context.strokeStyle = "#493722";
+            context.lineWidth = 3;
+            for (let i = 0; i < 6; i++) {
+              const angle = i * Math.PI / 3;
+              context.beginPath();
+              context.moveTo(x, y);
+              context.lineTo(x + Math.cos(angle) * bodyRadius, y + Math.sin(angle) * bodyRadius);
+              context.stroke();
+            }
+          }
+          if (player.shadowBeam) {
+            context.strokeStyle = "#292034";
+            context.lineWidth = 10;
+            context.beginPath();
+            context.moveTo(x, y);
+            context.lineTo(x + player.facing_x * 400, y + player.facing_y * 400);
+            context.stroke();
+          }
+          if (player.abilityCharge !== undefined && player.slime === "slingshot" && player.id === playerId) {
+            context.strokeStyle = "#e03b3b";
+            context.lineWidth = 2;
+            context.beginPath();
+            context.moveTo(x, y);
+            context.lineTo(x + player.facing_x * 1000, y + player.facing_y * 1000);
+            context.stroke();
+          }
+          if (player.scytheProgress !== undefined) {
+            const angle = player.scytheProgress * 4 * Math.PI;
+            context.strokeStyle = "#37313d";
+            context.lineWidth = 5;
+            context.beginPath();
+            context.moveTo(x, y);
+            context.lineTo(x + Math.cos(angle) * 85, y + Math.sin(angle) * 85);
+            context.stroke();
+            context.beginPath();
+            context.arc(x + Math.cos(angle) * 85, y + Math.sin(angle) * 85, 15, angle - 1.4, angle + 1.4);
+            context.stroke();
+          }
+          if (player.burning) {
+            context.strokeStyle = "#f36a24";
+            context.lineWidth = 4;
+            context.beginPath();
+            context.arc(x, y, bodyRadius + 5, 0, Math.PI * 2);
+            context.stroke();
+          }
         }
         if (player.laser) {
           const angle = Math.atan2(player.facing_y, player.facing_x);
@@ -839,7 +1029,8 @@
         context.fillStyle = "#ffffff";
         context.fillRect(x - 24, y + 27, 48, 6);
         context.fillStyle = "#e64c5b";
-        context.fillRect(x - 24, y + 27, 48 * player.hp / player.maxHp, 6);
+        context.fillRect(x - 24, y + 27, 48 * Math.min(1, player.hp / player.maxHp), 6);
+        if (player.hp > player.maxHp) context.fillText(Math.ceil(player.hp) + " HP", x - 24, y + 48);
         if (player.ramming) {
           context.beginPath();
           context.strokeStyle = "#efad45";
@@ -866,6 +1057,17 @@
             context.fillStyle = "#775334";
             context.arc(x + Math.cos(angle) * 38, y + Math.sin(angle) * 38, 9, 0, Math.PI * 2);
             context.fill();
+          } else if (player.slime === "forest") {
+            context.strokeStyle = "#493722";
+            context.lineWidth = 3;
+            for (let i = -1; i <= 1; i++) {
+              const side = i * 9;
+              context.moveTo(x + Math.cos(angle) * 30 - Math.sin(angle) * side,
+                             y + Math.sin(angle) * 30 + Math.cos(angle) * side);
+              context.lineTo(x + Math.cos(angle) * 55 - Math.sin(angle) * (side + 4),
+                             y + Math.sin(angle) * 55 + Math.cos(angle) * (side + 4));
+            }
+            context.stroke();
           } else {
             context.strokeStyle = "#53627d";
             context.lineWidth = 5;
@@ -903,6 +1105,22 @@
       send({ type: "release_charge" });
     }
 
+    function isChargeSpecial(slot) {
+      return activeSlime() === "slingshot" || (activeSlime() === "reaper" && slot === 2);
+    }
+
+    function startAbility(slot) {
+      if (abilityHeldSlot !== null) return;
+      abilityHeldSlot = slot;
+      send({ type: "special", slot: slot });
+    }
+
+    function stopAbility(slot) {
+      if (abilityHeldSlot !== slot) return;
+      abilityHeldSlot = null;
+      send({ type: "release_ability" });
+    }
+
     function activeSlime() {
       const me = gameState && gameState.players.find(function (player) { return player.id === playerId; });
       return me ? me.slime : chosenSlime;
@@ -911,6 +1129,7 @@
     document.addEventListener("keydown", function (event) {
       if (gamePanel.hidden) return;
       if (event.target.tagName === "SELECT") return;
+      if (mapButtons.contains(event.target)) return;
       if (movementKeys.includes(event.code) || event.code === "Space") {
         event.preventDefault();
       }
@@ -920,10 +1139,14 @@
         send({ type: "move", dx: movement.dx, dy: movement.dy });
       }
       if (event.code === "Space" && !event.repeat) send({ type: "attack" });
-      if (event.code === "KeyQ" && !event.repeat) send({ type: "special", slot: 1 });
+      if (event.code === "KeyQ" && !event.repeat) {
+        if (isChargeSpecial(1)) startAbility(1);
+        else send({ type: "special", slot: 1 });
+      }
       if (event.code === "KeyR" && !event.repeat) send({ type: "special", slot: 3 });
       if (event.code === "KeyE" && !event.repeat) {
         if (activeSlime() === "master") startCharge();
+        else if (isChargeSpecial(2)) startAbility(2);
         else if (activeSlime() !== "tank") send({ type: "special", slot: 2 });
       }
     });
@@ -931,6 +1154,10 @@
     document.addEventListener("keyup", function (event) {
       pressedKeys.delete(event.code);
       if (event.code === "KeyE" && activeSlime() === "master") stopCharge();
+      if (event.code === "KeyQ") stopAbility(1);
+      if (event.code === "KeyE") stopAbility(2);
+      if (activeSlime() === "shadow" && (event.code === "KeyQ" || event.code === "Space") &&
+          !pressedKeys.has("KeyQ") && !pressedKeys.has("Space")) send({ type: "release_shadow" });
       if (!gamePanel.hidden && movementKeys.includes(event.code)) {
         const movement = getMovement();
         send({ type: "move", dx: movement.dx, dy: movement.dy });
@@ -940,6 +1167,8 @@
     window.addEventListener("blur", function () {
       pressedKeys.clear();
       stopCharge();
+      if (abilityHeldSlot !== null) stopAbility(abilityHeldSlot);
+      send({ type: "release_shadow" });
       send({ type: "move", dx: 0, dy: 0 });
     });
 
@@ -951,11 +1180,11 @@
     }, 50);
 
     specialOneButton.addEventListener("click", function () {
-      send({ type: "special", slot: 1 });
+      if (!isChargeSpecial(1) && activeSlime() !== "shadow") send({ type: "special", slot: 1 });
     });
 
     specialTwoButton.addEventListener("click", function () {
-      if (activeSlime() !== "master") send({ type: "special", slot: 2 });
+      if (activeSlime() !== "master" && !isChargeSpecial(2)) send({ type: "special", slot: 2 });
     });
 
     specialThreeButton.addEventListener("click", function () {
@@ -969,18 +1198,37 @@
     });
 
     specialTwoButton.addEventListener("pointerdown", function (event) {
-      if (activeSlime() !== "master" || event.button !== 0) return;
+      if ((activeSlime() !== "master" && !isChargeSpecial(2)) || event.button !== 0) return;
       event.preventDefault();
       specialTwoButton.setPointerCapture(event.pointerId);
-      startCharge();
+      if (activeSlime() === "master") startCharge();
+      else startAbility(2);
     });
 
     specialTwoButton.addEventListener("pointerup", function () {
       if (activeSlime() === "master") stopCharge();
+      stopAbility(2);
     });
 
     specialTwoButton.addEventListener("pointercancel", function () {
       if (activeSlime() === "master") stopCharge();
+      stopAbility(2);
+    });
+
+    specialOneButton.addEventListener("pointerdown", function (event) {
+      if ((!isChargeSpecial(1) && activeSlime() !== "shadow") || event.button !== 0) return;
+      event.preventDefault();
+      specialOneButton.setPointerCapture(event.pointerId);
+      if (activeSlime() === "shadow") send({ type: "special", slot: 1 });
+      else startAbility(1);
+    });
+    specialOneButton.addEventListener("pointerup", function () {
+      stopAbility(1);
+      if (activeSlime() === "shadow") send({ type: "release_shadow" });
+    });
+    specialOneButton.addEventListener("pointercancel", function () {
+      stopAbility(1);
+      if (activeSlime() === "shadow") send({ type: "release_shadow" });
     });
 
     restartButton.addEventListener("click", function () {
