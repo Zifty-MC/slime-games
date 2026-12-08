@@ -16,6 +16,7 @@ from slime_battle_server import (
     update_profile,
     votes_needed,
     arena_size,
+    player_view,
     spawn_point,
     add_public_bot, attack, begin_boss_round, blocked_by_wall, broadcast, choose_boss, create_app, damage_player,
     finish_if_one_left, fly_step, game_loop, move_player, new_player, player_speed,
@@ -709,6 +710,79 @@ class TeamCombatTests(unittest.TestCase):
         self.assertEqual(self.room["phase"], "finished")
         self.assertEqual(self.room["winner"], "Team 1")
         self.assertEqual(self.ally["hp"], 100)
+
+
+class NinjaTests(unittest.TestCase):
+    def setUp(self):
+        self.ninja = new_player("ninja", "Ninja", "ninja", (100, 100))
+        self.enemy = new_player("enemy", "Enemy", "frost", (300, 100))
+        self.ninja["team"], self.enemy["team"] = 1, 2
+        self.room = {
+            "phase": "playing", "teamCount": 2, "winner": None,
+            "players": {"ninja": self.ninja, "enemy": self.enemy},
+            "projectiles": [], "walls": [], "zones": [],
+        }
+
+    def test_health_and_speed(self):
+        self.assertEqual((self.ninja["hp"], self.ninja["max_hp"]), (80, 80))
+        self.assertAlmostEqual(player_speed(self.ninja, 100), 224)
+
+    def test_smoke_makes_invisible_and_doubles_speed_for_seven_seconds(self):
+        use_special(self.room, self.ninja, 1, 100)
+        self.assertTrue(player_view(self.ninja, 106.9)["invisible"])
+        self.assertEqual(player_speed(self.ninja, 106.9), 320)
+        self.assertNotIn("invisible", player_view(self.ninja, 107))
+        self.assertAlmostEqual(player_speed(self.ninja, 107), 224)
+        self.assertEqual(self.ninja["special_ready"][0], 112)
+
+    def test_taking_damage_reveals_ninja(self):
+        use_special(self.room, self.ninja, 1, 100)
+        damage_player(self.ninja, 5, 101, -1, 0)
+        self.assertNotIn("invisible", player_view(self.ninja, 101))
+        self.assertAlmostEqual(player_speed(self.ninja, 101), 224)
+
+    def test_kunai_wave_fires_five_kunai_for_eight_damage(self):
+        use_special(self.room, self.ninja, 2, 100)
+        kunai = self.room["projectiles"]
+        self.assertEqual(len(kunai), 5)
+        self.assertEqual({ball["damage"] for ball in kunai}, {8})
+        self.assertEqual({ball["kind"] for ball in kunai}, {"kunai"})
+        self.assertEqual(len({round(ball["dy"], 3) for ball in kunai}), 5)
+        self.assertEqual(self.ninja["special_ready"][1], 110)
+
+
+class SniperTests(unittest.TestCase):
+    def setUp(self):
+        self.sniper = new_player("sniper", "Sniper", "sniper", (100, 100))
+        self.enemy = new_player("enemy", "Enemy", "frost", (400, 100))
+        self.room = {
+            "phase": "playing", "teamCount": 0, "winner": None,
+            "players": {"sniper": self.sniper, "enemy": self.enemy},
+            "projectiles": [], "walls": [], "zones": [],
+        }
+
+    def test_normal_attack_is_fast_weak_and_slow_to_reload(self):
+        attack(self.room, self.sniper, 100)
+        ball = self.room["projectiles"][0]
+        self.assertEqual((ball["damage"], round(ball["speed"])), (2, 690))
+        attack(self.room, self.sniper, 101)
+        self.assertEqual(len(self.room["projectiles"]), 1)
+        attack(self.room, self.sniper, 101.5)
+        self.assertEqual(len(self.room["projectiles"]), 2)
+
+    def test_scope_shot_does_20_damage_at_triple_speed_then_cools_down(self):
+        use_special(self.room, self.sniper, 1, 100)
+        self.assertTrue(player_view(self.sniper, 100)["scoped"])
+        attack(self.room, self.sniper, 100.1)
+        ball = self.room["projectiles"][0]
+        self.assertEqual((ball["damage"], ball["speed"]), (20, 900))
+        self.assertNotIn("scoped", player_view(self.sniper, 100.2))
+        self.assertAlmostEqual(self.sniper["special_ready"][0], 108.1)
+
+    def test_scope_can_be_cancelled_with_special_again(self):
+        use_special(self.room, self.sniper, 1, 100)
+        use_special(self.room, self.sniper, 1, 101)
+        self.assertFalse(self.sniper["scoped"])
 
 
 class TankTests(unittest.TestCase):

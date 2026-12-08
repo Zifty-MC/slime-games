@@ -59,6 +59,8 @@ SLIMES = {
     "master": {"name": "Slime Ball Master", "color": "#55bd85", "specials": ["Rapid Fire", "Charged Ball"]},
     "zone": {"name": "Zone", "color": "#a265d6", "specials": ["Wall", "Damage Zone"]},
     "tank": {"name": "Tank", "color": "#b0804d", "specials": ["Ram"]},
+    "ninja": {"name": "Ninja", "color": "#3b4256", "specials": ["Smoke Cloud", "Kunai Wave"]},
+    "sniper": {"name": "Sniper", "color": "#c9a227", "specials": ["Scope"]},
 }
 BOSSES = {
     "juggernaut": {
@@ -75,7 +77,22 @@ SLIME_COLORS = {
     **{key: value["color"] for key, value in BOSSES.items()},
     "minion": "#9bbf3a",
 }
-MAX_HP = {"tank": 200, "juggernaut": 400, "king": 500, "minion": 25}
+NINJA_SPEED = 1.4
+BALL_SPEED = 300
+SNIPER_BALL_SPEED = BALL_SPEED * 2.3
+SNIPER_BALL_DAMAGE = 2
+SNIPER_ATTACK_COOLDOWN = 1.5
+SNIPER_SHOT_SPEED = BALL_SPEED * 3
+SNIPER_SHOT_DAMAGE = 20
+SNIPER_SCOPE_COOLDOWN = 8
+SNIPER_AIM_TURN_RATE = 1.6
+SMOKE_TIME = 7
+SMOKE_COOLDOWN = 12
+KUNAI_COUNT = 5
+KUNAI_SPREAD = math.radians(15)
+KUNAI_DAMAGE = 8
+KUNAI_COOLDOWN = 10
+MAX_HP = {"ninja": 80, "tank": 200, "juggernaut": 400, "king": 500, "minion": 25}
 SLASH_STATS = {"knight": (70, 9), "tank": (55, 5), "juggernaut": (70, 8), "king": (75, 8)}
 FOLLOWING_SLASHERS = ("knight", "juggernaut", "king")
 BOSS_TEAM = 1
@@ -155,6 +172,8 @@ def new_player(player_id, name, slime_id, spawn, arena_width=ARENA_WIDTH):
         "dash_x": 0,
         "dash_y": 0,
         "ram_until": 0,
+        "invisible_until": 0,
+        "scoped": False,
         "ram_hits": set(),
         "fly_until": 0,
         "fly_x": 1,
@@ -217,6 +236,10 @@ def player_view(player, now):
     }
     if player.get("minion"):
         view["isMinion"] = True
+    if player["invisible_until"] > now and player["hp"] > 0:
+        view["invisible"] = True
+    if player["scoped"] and player["hp"] > 0:
+        view["scoped"] = True
     if player["fly_until"] > now and player["hp"] > 0:
         view["flying"] = True
     if player["laser_until"] > now and player["hp"] > 0:
@@ -322,6 +345,7 @@ async def broadcast(room):
 def damage_player(player, damage, now, source_x, source_y):
     if player["hp"] <= 0:
         return
+    player["invisible_until"] = 0
     if player["slime"] == "tank" and player["ram_until"] > now:
         damage *= 2
     if player["shield_until"] > now:
@@ -346,7 +370,7 @@ def is_ally(room, owner_id, owner_team, target):
     )
 
 
-def fire_slime_ball(room, player, damage=5, radius=BALL_RADIUS):
+def fire_slime_ball(room, player, damage=5, radius=BALL_RADIUS, speed=BALL_SPEED):
     room["projectiles"].append({
         "x": player["x"],
         "y": player["y"],
@@ -355,7 +379,7 @@ def fire_slime_ball(room, player, damage=5, radius=BALL_RADIUS):
         "owner": player["id"],
         "team": player["team"],
         "damage": damage,
-        "speed": 300,
+        "speed": speed,
         "color": SLIME_COLORS[player["slime"]],
         "slow": 0,
         "radius": radius,
@@ -383,8 +407,16 @@ def attack(room, player, now):
     if room["phase"] != "playing" or player["hp"] <= 0 or player["attack_ready"] > now:
         return
     minion = player["slime"] == "minion"
-    player["attack_ready"] = now + (1 if minion else 0.6)
-    if player["slime"] == "zone":
+    sniper = player["slime"] == "sniper"
+    player["attack_ready"] = now + (1 if minion else SNIPER_ATTACK_COOLDOWN if sniper else 0.6)
+    if sniper:
+        if player["scoped"]:
+            player["scoped"] = False
+            player["special_ready"][0] = now + SNIPER_SCOPE_COOLDOWN
+            fire_slime_ball(room, player, damage=SNIPER_SHOT_DAMAGE, speed=SNIPER_SHOT_SPEED)
+        else:
+            fire_slime_ball(room, player, damage=SNIPER_BALL_DAMAGE, speed=SNIPER_BALL_SPEED)
+    elif player["slime"] == "zone":
         player["effect"] = {"kind": "zone-hit", "x": player["x"], "y": player["y"], "until": now + EFFECT_DURATION}
         for target in room["players"].values():
             if not is_ally(room, player["id"], player["team"], target) and math.hypot(target["x"] - player["x"], target["y"] - player["y"]) <= 65:
@@ -431,6 +463,8 @@ def finish_if_one_left(room):
             player["rapid_remaining"] = 0
             player["dash_until"] = 0
             player["ram_until"] = 0
+            player["invisible_until"] = 0
+            player["scoped"] = False
             player["fly_until"] = 0
             player["laser_until"] = 0
             player["laser_ticks"] = 0
@@ -705,6 +739,25 @@ def use_special(room, player, slot, now):
         player["ram_until"] = now + 3
         player["ram_hits"].clear()
         cooldown = 15
+    elif slime_id == "sniper" and slot == 1:
+        if player["scoped"]:
+            player["scoped"] = False
+            cooldown = 1
+        else:
+            player["scoped"] = True
+            player["dx"] = player["dy"] = 0
+            cooldown = 1
+    elif slime_id == "ninja" and slot == 1:
+        player["invisible_until"] = now + SMOKE_TIME
+        player["effect"] = {"kind": "smoke", "x": player["x"], "y": player["y"], "until": now + EFFECT_DURATION}
+        cooldown = SMOKE_COOLDOWN
+    elif slime_id == "ninja" and slot == 2:
+        fx, fy = unit_facing(player)
+        center = math.atan2(fy, fx)
+        for index in range(KUNAI_COUNT):
+            angle = center + (index - (KUNAI_COUNT - 1) / 2) * KUNAI_SPREAD
+            fire_weapon(room, player, angle, "kunai", KUNAI_DAMAGE, 450, 6, "#3b4256")
+        cooldown = KUNAI_COOLDOWN
 
     player["special_ready"][slot - 1] = now + cooldown
     finish_if_one_left(room)
@@ -822,7 +875,9 @@ def body_radius(player):
 
 def player_speed(player, now):
     speed = 80 if player["slow_until"] > now else 160
-    if player["slime"] == "tank":
+    if player["slime"] == "ninja":
+        speed *= 2 if player["invisible_until"] > now else NINJA_SPEED
+    elif player["slime"] == "tank":
         speed *= 0.75
     elif player["slime"] in ("juggernaut", "king"):
         speed *= 0.7
@@ -1172,7 +1227,7 @@ async def websocket_handler(request):
                     create = False
 
             if create:
-                while room_code in request.app["rooms"]:
+                while not room_code or room_code in request.app["rooms"]:
                     room_code = new_room_code()
                 room = {
                     "players": {},
@@ -1278,7 +1333,7 @@ async def websocket_handler(request):
                 dy /= length
             player["dx"] = dx
             player["dy"] = dy
-            if dx != 0 or dy != 0:
+            if (dx != 0 or dy != 0) and not player["scoped"]:
                 player["facing_x"] = dx
                 player["facing_y"] = dy
         elif data.get("type") == "attack" and room["phase"] == "playing":
@@ -1352,6 +1407,10 @@ async def game_loop(app):
                         if room["phase"] == "finished":
                             break
                         continue
+                    if room["phase"] == "playing" and player["scoped"]:
+                        angle = math.atan2(player["facing_y"], player["facing_x"]) + player["dx"] * SNIPER_AIM_TURN_RATE * delta
+                        player["facing_x"], player["facing_y"] = math.cos(angle), math.sin(angle)
+                        continue
                     speed = player_speed(player, now)
                     if room["phase"] == "playing" and player["dash_until"] > now:
                         dx, dy = player["dash_x"], player["dash_y"]
@@ -1401,6 +1460,9 @@ async def game_loop(app):
                                 break
                     for hit in hits:
                         damage_player(hit, ball["damage"], now, -ball["dx"], -ball["dy"])
+                        shooter = room["players"].get(ball["owner"])
+                        if shooter is not None:
+                            shooter["invisible_until"] = 0
                         if ball["slow"] > 0 and hit["hp"] > 0:
                             hit["slow_until"] = now + ball["slow"]
                         if pierce:

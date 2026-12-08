@@ -161,6 +161,19 @@
         <p>Special: Ram for 3 seconds at double Tank speed, dealing 10 damage each time you run into an opponent. Tank takes double damage during Ram. Cooldown: 15 seconds.</p>
         <button type="button" data-pick="tank">Choose Tank</button>
       </article>
+      <article class="slime-choice" data-choice="ninja">
+        <h3>Ninja</h3>
+        <p>80 health and 1.4 times normal speed. Attack: throw a slime ball for 5 damage.</p>
+        <p>Special 1: Smoke Cloud makes you invisible for 7 seconds and doubles your speed. You become visible if you take damage or deal damage. Cooldown: 12 seconds.</p>
+        <p>Special 2: Throw a wave of 5 kunai for 8 damage each. Cooldown: 10 seconds.</p>
+        <button type="button" data-pick="ninja">Choose Ninja</button>
+      </article>
+      <article class="slime-choice" data-choice="sniper">
+        <h3>Sniper</h3>
+        <p>Attack: a fast slime ball (2.3 times normal speed) for 2 damage, with a longer cooldown.</p>
+        <p>Special: Scope (Q). You stop moving and a red aim line appears that only you can see. Press A/D or the left/right arrows to turn it, then press Space to fire a slime ball at 3 times normal speed for 20 damage. A shine glows around you while scoped. Press Q again to cancel. Cooldown after a shot: 8 seconds.</p>
+        <button type="button" data-pick="sniper">Choose Sniper</button>
+      </article>
     </div>
 
     <div class="room-controls">
@@ -224,7 +237,7 @@
       <button id="restart-button" type="button" hidden>Play again</button>
     </div>
     <p class="help" id="attack-cooldown">Attack (Space): Ready</p>
-    <p class="help">Move with WASD or arrow keys. Press Space to attack: slime balls and Tank's punch deal 5 damage, Knight Slime's sword deals 9, and Zone's nearby attack deals 3. Your last movement sets your direction. Special moves have a cooldown: Q is Special 1, E is Special 2, and bosses in Juggernaut mode also have R for Special 3.</p>
+    <p class="help">Move with WASD or arrow keys. Press Space to attack: slime balls and Tank's punch deal 5 damage, Knight Slime's sword deals 9, and Zone's nearby attack deals 3. Your last movement sets your direction. Special moves have a cooldown: Q is Special 1, E is Special 2, and bosses in Juggernaut mode also have R for Special 3. While scoped as the Sniper, A/D or the left/right arrows turn your aim line and Space fires.</p>
   </section>
 
   <script>
@@ -236,6 +249,8 @@
       master: { name: "Slime Ball Master", color: "#55bd85", specials: ["Rapid Fire", "Charged Ball"] },
       zone: { name: "Zone", color: "#a265d6", specials: ["Wall", "Damage Zone"] },
       tank: { name: "Tank", color: "#b0804d", specials: ["Ram"] },
+      ninja: { name: "Ninja", color: "#3b4256", specials: ["Smoke Cloud", "Kunai Wave"] },
+      sniper: { name: "Sniper", color: "#c9a227", specials: ["Scope"] },
       juggernaut: { name: "Juggernaut", color: "#c4453f", specials: ["Fly", "Shockwave Punch", "Laser Eyes"] },
       king: { name: "King", color: "#d4a72c", specials: ["Minion Summon", "Sword Rain", "Judgement of the King"] },
       minion: { name: "Minion", color: "#9bbf3a", specials: [] },
@@ -633,11 +648,11 @@
         const effect = player.effect;
         if (!effect) return;
         const progress = effect.progress;
-        const radius = ({ "zone-hit": 65, splash: 105, punch: 75 }[effect.kind] || 115) * (0.25 + 0.75 * progress);
+        const radius = ({ "zone-hit": 65, splash: 105, punch: 75, smoke: 85 }[effect.kind] || 115) * (0.25 + 0.75 * progress);
         context.save();
         context.globalAlpha = 1 - progress;
-        context.strokeStyle = { "zone-hit": "#8b44c1", splash: "#ef72d7", punch: "#c4453f" }[effect.kind] || "#f36a24";
-        context.fillStyle = { "zone-hit": "#d9b5f2", splash: "#ffd0f4", punch: "#ffb3a8" }[effect.kind] || "#ffbc42";
+        context.strokeStyle = { "zone-hit": "#8b44c1", splash: "#ef72d7", punch: "#c4453f", smoke: "#7a8194" }[effect.kind] || "#f36a24";
+        context.fillStyle = { "zone-hit": "#d9b5f2", splash: "#ffd0f4", punch: "#ffb3a8", smoke: "#b8bdc9" }[effect.kind] || "#ffbc42";
         context.lineWidth = effect.kind === "splash" ? 5 : 8;
         context.beginPath();
         context.arc(effect.x, effect.y, radius, 0, Math.PI * 2);
@@ -678,6 +693,19 @@
           context.lineTo(ball.x + ball.dx * 16 + ball.dy * 6, ball.y + ball.dy * 16 - ball.dx * 6);
           context.closePath();
           context.fill();
+        } else if (ball.kind === "kunai") {
+          context.fillStyle = "#c5cbd6";
+          context.strokeStyle = "#3b4256";
+          context.lineWidth = 3;
+          context.moveTo(ball.x - ball.dx * 8, ball.y - ball.dy * 8);
+          context.lineTo(ball.x - ball.dx * 16, ball.y - ball.dy * 16);
+          context.stroke();
+          context.beginPath();
+          context.moveTo(ball.x + ball.dx * 14, ball.y + ball.dy * 14);
+          context.lineTo(ball.x - ball.dy * 6, ball.y + ball.dx * 6);
+          context.lineTo(ball.x + ball.dy * 6, ball.y - ball.dx * 6);
+          context.closePath();
+          context.fill();
         } else if (ball.kind === "shockwave") {
           const angle = Math.atan2(ball.dy, ball.dx);
           context.strokeStyle = ball.color;
@@ -695,9 +723,16 @@
 
       gameState.players.forEach(function (player) {
         const info = slimeInfo[player.slime];
+        let baseAlpha = player.hp > 0 ? 1 : 0.35;
+        if (player.invisible) {
+          const viewer = gameState.players.find(function (other) { return other.id === playerId; });
+          const friendly = player.id === playerId || (viewer && player.team !== null && viewer.team === player.team);
+          if (!friendly) return;
+          baseAlpha = 0.15;
+        }
         const position = displayedPlayers.get(player.id);
         const { x, y } = position ? displayedPosition(position, now) : player;
-        context.globalAlpha = player.hp > 0 ? 1 : 0.35;
+        context.globalAlpha = baseAlpha;
         if (player.chargeProgress !== null) {
           const radius = 8 + (22 * 1.7 - 8) * player.chargeProgress;
           const distance = 22 + radius + 4;
@@ -751,6 +786,25 @@
           context.moveTo(x + 24, y - 22);
           context.lineTo(x + 6, y - 12);
           context.stroke();
+        }
+        if (player.scoped) {
+          const glow = context.createRadialGradient(x, y, bodyRadius * 0.6, x, y, bodyRadius * 2);
+          glow.addColorStop(0, "rgba(255, 240, 150, 0.9)");
+          glow.addColorStop(1, "rgba(255, 240, 150, 0)");
+          context.globalAlpha = 0.6 + 0.4 * Math.sin(now / 150);
+          context.fillStyle = glow;
+          context.beginPath();
+          context.arc(x, y, bodyRadius * 2, 0, Math.PI * 2);
+          context.fill();
+          context.globalAlpha = 1;
+          if (player.id === playerId) {
+            context.strokeStyle = "#ff2d2d";
+            context.lineWidth = 2;
+            context.beginPath();
+            context.moveTo(x, y);
+            context.lineTo(x + player.facing_x * 1400, y + player.facing_y * 1400);
+            context.stroke();
+          }
         }
         if (player.laser) {
           const angle = Math.atan2(player.facing_y, player.facing_x);
