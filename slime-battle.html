@@ -198,6 +198,7 @@
 
   <section class="panel" id="game-panel" hidden>
     <h2 id="room-title">Room</h2>
+    <button id="menu-button" type="button">Return to menu</button>
     <p class="status" id="game-status" aria-live="polite">Waiting for players...</p>
     <div class="team-controls" id="team-controls" hidden>
       <label for="team-choice" id="team-label">Your team:</label>
@@ -366,6 +367,19 @@
         }
       });
     }
+
+    document.querySelector("#menu-button").addEventListener("click", function () {
+      const leaving = socket;
+      socket = null;
+      if (leaving) leaving.close();
+      gameState = null;
+      playerId = null;
+      chargeHeld = false;
+      pressedKeys.clear();
+      gamePanel.hidden = true;
+      lobby.hidden = false;
+      lobbyStatus.textContent = "You left the room. Choose a slime, then quick join or create or join a private room.";
+    });
 
     document.querySelector("#quick-join-button").addEventListener("click", function () {
       connect(false, "", true);
