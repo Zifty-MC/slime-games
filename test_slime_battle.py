@@ -765,9 +765,9 @@ class SniperTests(unittest.TestCase):
         attack(self.room, self.sniper, 100)
         ball = self.room["projectiles"][0]
         self.assertEqual((ball["damage"], round(ball["speed"])), (2, 900))
-        attack(self.room, self.sniper, 101)
+        attack(self.room, self.sniper, 100.9)
         self.assertEqual(len(self.room["projectiles"]), 1)
-        attack(self.room, self.sniper, 101.5)
+        attack(self.room, self.sniper, 101)
         self.assertEqual(len(self.room["projectiles"]), 2)
 
     def test_scope_shot_does_20_damage_at_quadruple_speed_then_cools_down(self):
