@@ -189,6 +189,12 @@
       touch-action: none;
     }
 
+    @media (orientation: portrait) {
+      .mobile-mode .mobile-controls {
+        flex-direction: row-reverse;
+      }
+    }
+
     @media (orientation: landscape) and (max-height: 500px) {
       .mobile-mode .game-board {
         display: flex;
