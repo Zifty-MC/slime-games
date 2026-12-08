@@ -790,7 +790,8 @@ class NewCharactersTests(unittest.IsolatedAsyncioTestCase):
         self.change_slime("shadow")
         self.room["teamCount"] = 0
         attack(self.room, self.player, 100)
-        update_shadow(self.room, self.player, 107)
+        for now in range(100, 107):
+            update_shadow(self.room, self.player, now)
         self.assertEqual(self.player["shadows"], 7)
         self.assertEqual(self.enemy["hp"], 100)
         use_special(self.room, self.player, 2, 107)
@@ -804,6 +805,22 @@ class NewCharactersTests(unittest.IsolatedAsyncioTestCase):
         self.player["shadows"] = 20
         use_special(self.room, self.player, 3, 108)
         self.assertEqual(sorted(p["hp"] for p in self.room["players"].values() if p.get("minion")), [25, 40])
+
+    def test_shadow_steals_on_contact_and_cannot_bypass_rate_by_tapping(self):
+        self.change_slime("shadow")
+        self.enemy["y"] = 200
+        use_special(self.room, self.player, 1, 100)
+        update_shadow(self.room, self.player, 101)
+        self.assertEqual(self.player["shadows"], 0)
+        self.enemy["y"] = 100
+        update_shadow(self.room, self.player, 101.1)
+        self.assertEqual(self.player["shadows"], 1)
+        self.player["shadow_held"] = False
+        attack(self.room, self.player, 101.2)
+        update_shadow(self.room, self.player, 101.2)
+        self.assertEqual(self.player["shadows"], 1)
+        update_shadow(self.room, self.player, 102.1)
+        self.assertEqual(self.player["shadows"], 2)
 
     def test_slingshot_charge_and_rock_bounce(self):
         self.change_slime("slingshot")
@@ -1086,6 +1103,21 @@ class RoomCapacityTests(unittest.IsolatedAsyncioTestCase):
                 message = await connection.receive_json()
                 if message.get("type") == "state" and predicate(message):
                     return message
+
+    async def test_shadow_steals_promptly_when_enemy_enters_beam(self):
+        shadow, created = await self.join(create=True, slime="shadow")
+        _, enemy = await self.join(room=created["room"])
+        room = self.app["rooms"][created["room"]]
+        await shadow.send_json({"type": "special", "slot": 1})
+        await self.wait_for_state(shadow, lambda state: any(
+            player["id"] == created["playerId"] and player.get("shadowBeam") for player in state["players"]))
+        await asyncio.sleep(1.2)
+        room["players"][enemy["playerId"]]["x"] = 300
+        state = await asyncio.wait_for(self.wait_for_state(shadow, lambda value: any(
+            player["id"] == created["playerId"] and player.get("shadows") == 1
+            for player in value["players"])), timeout=0.5)
+        self.assertEqual(next(player["shadows"] for player in state["players"]
+                              if player["id"] == created["playerId"]), 1)
 
     async def test_map_vote_updates_and_leaving_removes_vote(self):
         first, created = await self.join(create=True, name="First")

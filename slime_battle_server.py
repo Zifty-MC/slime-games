@@ -486,13 +486,17 @@ def update_slash(room, player, now):
     finish_if_one_left(room)
 
 
+def start_shadow_steal(player, now):
+    if not player["shadow_held"]:
+        player["shadow_held"] = True
+        player["shadow_next"] = max(player["shadow_next"], now)
+
+
 def attack(room, player, now):
     if room["phase"] != "playing" or player["hp"] <= 0 or player["attack_ready"] > now:
         return
     if player["slime"] == "shadow":
-        if not player["shadow_held"]:
-            player["shadow_held"] = True
-            player["shadow_next"] = now + 1
+        start_shadow_steal(player, now)
         return
     minion = player["slime"] == "minion"
     sniper = player["slime"] == "sniper"
@@ -751,9 +755,7 @@ def use_special(room, player, slot, now):
             player["dx"] = player["dy"] = 0
         return
     if slime_id == "shadow" and slot == 1:
-        if not player["shadow_held"]:
-            player["shadow_held"] = True
-            player["shadow_next"] = now + 1
+        start_shadow_steal(player, now)
         return
     if slime_id == "shadow" and slot in (2, 3) and player["shadows"] < (7 if slot == 2 else 20):
         return
@@ -1013,18 +1015,16 @@ def release_ability(room, player, now):
 
 
 def update_shadow(room, player, now):
-    if not player["shadow_held"] or player["hp"] <= 0:
+    if not player["shadow_held"] or player["hp"] <= 0 or player["shadow_next"] > now:
         return
-    while player["shadow_next"] <= now:
-        fx, fy = unit_facing(player)
-        start = (player["x"], player["y"])
-        end = (start[0] + fx * 400, start[1] + fy * 400)
-        targets = [target for target in room["players"].values()
-                   if target["hp"] > 0 and not is_ally(room, player["id"], player["team"], target)
-                   and point_segment_distance((target["x"], target["y"]), start, end) <= body_radius(target) + 8]
-        if targets:
-            player["shadows"] += 1
-        player["shadow_next"] += 1
+    fx, fy = unit_facing(player)
+    start = (player["x"], player["y"])
+    end = (start[0] + fx * 400, start[1] + fy * 400)
+    if any(target["hp"] > 0 and not is_ally(room, player["id"], player["team"], target)
+           and point_segment_distance((target["x"], target["y"]), start, end) <= body_radius(target) + 8
+           for target in room["players"].values()):
+        player["shadows"] += 1
+        player["shadow_next"] = now + 1
 
 
 def update_scythe(room, player, now):
