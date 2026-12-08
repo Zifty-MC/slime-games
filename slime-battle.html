@@ -190,7 +190,7 @@
       <summary>How does Juggernaut mode work?</summary>
       <p>Each round, a different player becomes the boss, and everyone else teams up against them. The boss chooses one of two forms:</p>
       <p><strong>Juggernaut (400 health)</strong> — Fly (Q): charge forward very fast with poor turning; anything hit takes 30 damage; 10s cooldown. Shockwave Punch (E): a 30-damage punch that sends a shockwave forward for 15 damage. Laser Eyes (R): lasers fire forward for 3 seconds, 10 damage per second to anyone in them, and they turn with you.</p>
-      <p><strong>King (500 health)</strong> — Minion Summon (Q): 2 small slimes with 25 health that shoot 20-damage pellets every second. Sword Rain (E): a red circle flashes, then 10 swords fall for 25–30 damage each. Judgement of the King (R): arrows, spears and sword slams all go off at once.</p>
+      <p><strong>King (500 health)</strong> — Minion Summon (Q): 2 small slimes with 25 health that shoot 10-damage pellets every second. Sword Rain (E): a red circle flashes, then 10 swords fall for 25–30 damage each. Judgement of the King (R): arrows, spears and sword slams all go off at once.</p>
       <p>The host starts the battle from the lobby. Everyone gets a different turn as boss before it repeats.</p>
     </details>
     <p class="status" id="lobby-status" aria-live="polite">Choose a slime, then quick join or create or join a private room.</p>
@@ -694,7 +694,7 @@
           context.fill();
           context.globalAlpha = 1;
         }
-        const bodyRadius = player.isMinion ? 14 : player.slime === "juggernaut" ? 44 : 22;
+        const bodyRadius = player.isMinion ? 14 : (player.slime === "juggernaut" || player.slime === "king") ? 44 : 22;
         if (player.flying) {
           context.strokeStyle = "#ff9f43";
           context.lineWidth = 8;
@@ -716,15 +716,16 @@
         context.arc(x + 7 * bodyRadius / 22, y - 3, 2.5, 0, Math.PI * 2);
         context.fill();
         if (player.slime === "king") {
+          const crown = bodyRadius / 22;
           context.fillStyle = "#ffd84a";
           context.beginPath();
-          context.moveTo(x - 14, y - 18);
-          context.lineTo(x - 14, y - 32);
-          context.lineTo(x - 7, y - 24);
-          context.lineTo(x, y - 34);
-          context.lineTo(x + 7, y - 24);
-          context.lineTo(x + 14, y - 32);
-          context.lineTo(x + 14, y - 18);
+          context.moveTo(x - 14 * crown, y - 18 * crown);
+          context.lineTo(x - 14 * crown, y - 32 * crown);
+          context.lineTo(x - 7 * crown, y - 24 * crown);
+          context.lineTo(x, y - 34 * crown);
+          context.lineTo(x + 7 * crown, y - 24 * crown);
+          context.lineTo(x + 14 * crown, y - 32 * crown);
+          context.lineTo(x + 14 * crown, y - 18 * crown);
           context.closePath();
           context.fill();
         } else if (player.slime === "juggernaut") {

@@ -397,7 +397,7 @@ def attack(room, player, now):
         player["slash_hits"].clear()
         update_slash(room, player, now)
     else:
-        fire_slime_ball(room, player, damage=20 if minion else 5)
+        fire_slime_ball(room, player, damage=10 if minion else 5)
 
 
 def finish_if_one_left(room):
@@ -817,14 +817,14 @@ def move_player(room, player, dx, dy, now):
 
 
 def body_radius(player):
-    return SLIME_RADIUS * 2 if player["slime"] == "juggernaut" else SLIME_RADIUS
+    return SLIME_RADIUS * 2 if player["slime"] in ("juggernaut", "king") else SLIME_RADIUS
 
 
 def player_speed(player, now):
     speed = 80 if player["slow_until"] > now else 160
     if player["slime"] == "tank":
         speed *= 0.75
-    elif player["slime"] == "juggernaut":
+    elif player["slime"] in ("juggernaut", "king"):
         speed *= 0.7
     elif player["slime"] == "minion":
         speed *= 0.8

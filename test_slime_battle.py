@@ -1397,7 +1397,7 @@ class JuggernautTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.other["hp"], 85)
         self.assertIn(wave, self.room["projectiles"])
 
-    async def test_king_minions_shoot_20_every_second_and_are_replaced(self):
+    async def test_king_minions_shoot_10_every_second_and_are_replaced(self):
         king = self.make_player("king", "king", (400, 250), 1, 3)
         self.room["players"]["king"] = king
         self.room["boss_id"] = "king"
@@ -1411,7 +1411,7 @@ class JuggernautTests(unittest.IsolatedAsyncioTestCase):
         minion = next(player for player in self.room["players"].values() if player.get("minion"))
         minion["facing_x"], minion["facing_y"] = 1, 0
         attack(self.room, minion, 100)
-        self.assertEqual(self.room["projectiles"][-1]["damage"], 20)
+        self.assertEqual(self.room["projectiles"][-1]["damage"], 10)
         attack(self.room, minion, 100.9)
         self.assertEqual(len(self.room["projectiles"]), 1)
         attack(self.room, minion, 101)
