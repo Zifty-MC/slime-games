@@ -764,18 +764,18 @@ class SniperTests(unittest.TestCase):
     def test_normal_attack_is_fast_weak_and_slow_to_reload(self):
         attack(self.room, self.sniper, 100)
         ball = self.room["projectiles"][0]
-        self.assertEqual((ball["damage"], round(ball["speed"])), (2, 690))
+        self.assertEqual((ball["damage"], round(ball["speed"])), (2, 900))
         attack(self.room, self.sniper, 101)
         self.assertEqual(len(self.room["projectiles"]), 1)
         attack(self.room, self.sniper, 101.5)
         self.assertEqual(len(self.room["projectiles"]), 2)
 
-    def test_scope_shot_does_20_damage_at_triple_speed_then_cools_down(self):
+    def test_scope_shot_does_20_damage_at_quadruple_speed_then_cools_down(self):
         use_special(self.room, self.sniper, 1, 100)
         self.assertTrue(player_view(self.sniper, 100)["scoped"])
         attack(self.room, self.sniper, 100.1)
         ball = self.room["projectiles"][0]
-        self.assertEqual((ball["damage"], ball["speed"]), (20, 900))
+        self.assertEqual((ball["damage"], ball["speed"]), (20, 1200))
         self.assertNotIn("scoped", player_view(self.sniper, 100.2))
         self.assertAlmostEqual(self.sniper["special_ready"][0], 108.1)
 
