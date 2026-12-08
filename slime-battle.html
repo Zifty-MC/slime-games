@@ -949,52 +949,52 @@
             context.lineTo(x + player.facing_x * 1400, y + player.facing_y * 1400);
             context.stroke();
           }
-          if (player.wild) {
-            context.strokeStyle = "#493722";
-            context.lineWidth = 3;
-            for (let i = 0; i < 6; i++) {
-              const angle = i * Math.PI / 3;
-              context.beginPath();
-              context.moveTo(x, y);
-              context.lineTo(x + Math.cos(angle) * bodyRadius, y + Math.sin(angle) * bodyRadius);
-              context.stroke();
-            }
-          }
-          if (player.shadowBeam) {
-            context.strokeStyle = "#292034";
-            context.lineWidth = 10;
+        }
+        if (player.wild) {
+          context.strokeStyle = "#493722";
+          context.lineWidth = 3;
+          for (let i = 0; i < 6; i++) {
+            const angle = i * Math.PI / 3;
             context.beginPath();
             context.moveTo(x, y);
-            context.lineTo(x + player.facing_x * 400, y + player.facing_y * 400);
+            context.lineTo(x + Math.cos(angle) * bodyRadius, y + Math.sin(angle) * bodyRadius);
             context.stroke();
           }
-          if (player.abilityCharge !== undefined && player.slime === "slingshot" && player.id === playerId) {
-            context.strokeStyle = "#e03b3b";
-            context.lineWidth = 2;
-            context.beginPath();
-            context.moveTo(x, y);
-            context.lineTo(x + player.facing_x * 1000, y + player.facing_y * 1000);
-            context.stroke();
-          }
-          if (player.scytheProgress !== undefined) {
-            const angle = player.scytheProgress * 4 * Math.PI;
-            context.strokeStyle = "#37313d";
-            context.lineWidth = 5;
-            context.beginPath();
-            context.moveTo(x, y);
-            context.lineTo(x + Math.cos(angle) * 85, y + Math.sin(angle) * 85);
-            context.stroke();
-            context.beginPath();
-            context.arc(x + Math.cos(angle) * 85, y + Math.sin(angle) * 85, 15, angle - 1.4, angle + 1.4);
-            context.stroke();
-          }
-          if (player.burning) {
-            context.strokeStyle = "#f36a24";
-            context.lineWidth = 4;
-            context.beginPath();
-            context.arc(x, y, bodyRadius + 5, 0, Math.PI * 2);
-            context.stroke();
-          }
+        }
+        if (player.shadowBeam) {
+          context.strokeStyle = "#292034";
+          context.lineWidth = 10;
+          context.beginPath();
+          context.moveTo(x, y);
+          context.lineTo(x + player.facing_x * 400, y + player.facing_y * 400);
+          context.stroke();
+        }
+        if (player.abilityCharge !== undefined && player.slime === "slingshot" && player.id === playerId) {
+          context.strokeStyle = "#e03b3b";
+          context.lineWidth = 2;
+          context.beginPath();
+          context.moveTo(x, y);
+          context.lineTo(x + player.facing_x * 1000, y + player.facing_y * 1000);
+          context.stroke();
+        }
+        if (player.scytheProgress !== undefined) {
+          const angle = player.scytheProgress * 4 * Math.PI;
+          context.strokeStyle = "#37313d";
+          context.lineWidth = 5;
+          context.beginPath();
+          context.moveTo(x, y);
+          context.lineTo(x + Math.cos(angle) * 85, y + Math.sin(angle) * 85);
+          context.stroke();
+          context.beginPath();
+          context.arc(x + Math.cos(angle) * 85, y + Math.sin(angle) * 85, 15, angle - 1.4, angle + 1.4);
+          context.stroke();
+        }
+        if (player.burning) {
+          context.strokeStyle = "#f36a24";
+          context.lineWidth = 4;
+          context.beginPath();
+          context.arc(x, y, bodyRadius + 5, 0, Math.PI * 2);
+          context.stroke();
         }
         if (player.laser) {
           const angle = Math.atan2(player.facing_y, player.facing_x);
