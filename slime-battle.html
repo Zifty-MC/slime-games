@@ -195,32 +195,35 @@
       }
     }
 
-    @media (orientation: landscape) and (max-height: 500px) {
+    @media (orientation: landscape) {
       .mobile-mode .game-board {
-        display: flex;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
         align-items: center;
         gap: 8px;
       }
 
       .mobile-mode canvas {
+        grid-column: 2;
+        grid-row: 1;
         max-height: 48vh;
         min-width: 0;
       }
 
-      .mobile-mode .mobile-controls {
-        flex-direction: column;
-        flex: 0 0 auto;
-        margin: 0;
-        gap: 6px;
+      .mobile-mode .mobile-controls:not([hidden]) {
+        display: contents;
       }
 
       .mobile-mode #joystick {
+        grid-column: 3;
+        grid-row: 1;
         width: 86px;
         height: 86px;
-        flex-basis: 86px;
       }
 
       .mobile-mode #mobile-attack {
+        grid-column: 1;
+        grid-row: 1;
         width: 72px;
         height: 72px;
       }
