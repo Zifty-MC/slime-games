@@ -75,6 +75,8 @@ WALL_CHARGES = 2
 TICK_INTERVAL = 1 / 30
 PUBLIC_BOT_WAIT = 5
 PUBLIC_BOT_REMOVAL_WAIT = 20
+PUBLIC_BOT_REACTION_INTERVAL = 0.35
+PUBLIC_BOT_DODGE_LOOKAHEAD = 0.45
 PUBLIC_RESTART_WAIT = 5
 PUBLIC_BOTS = 2
 SLIMES = {
@@ -197,6 +199,7 @@ def new_player(player_id, name, slime_id, spawn, arena_width=ARENA_WIDTH):
         "slash_hits": set(),
         "slow_until": 0,
         "attack_ready": 0,
+        "bot_next_reaction": 0,
         "special_ready": [0, 0, 0] if slime_id in BOSSES or slime_id == "shadow" else [0, 0],
         "heals_used": 0,
         "wall_charges": WALL_CHARGES,
@@ -1456,6 +1459,7 @@ def start_public_round(room, now):
 
 def bot_dodge_direction(room, bot, now):
     threats = []
+    lookahead = PUBLIC_BOT_DODGE_LOOKAHEAD if bot.get("bot") and not bot.get("minion") else 1
     for ball in room["projectiles"]:
         if is_ally(room, ball["owner"], ball["team"], bot):
             continue
@@ -1465,7 +1469,7 @@ def bot_dodge_direction(room, bot, now):
             continue
         dx, dy = bot["x"] - ball["x"], bot["y"] - ball["y"]
         impact_time = (dx * vx + dy * vy) / speed_squared
-        if not 0 < impact_time <= 1:
+        if not 0 < impact_time <= lookahead:
             continue
         closest_x, closest_y = dx - vx * impact_time, dy - vy * impact_time
         if math.hypot(closest_x, closest_y) > SLIME_RADIUS + ball.get("radius", BALL_RADIUS) + 10:
@@ -1506,6 +1510,10 @@ def update_bot(room, bot, now):
     if not targets:
         bot["dx"] = bot["dy"] = 0
         return
+    if bot.get("bot") and not bot.get("minion"):
+        if now < bot["bot_next_reaction"]:
+            return
+        bot["bot_next_reaction"] = now + PUBLIC_BOT_REACTION_INTERVAL
     target = min(targets, key=lambda player: math.hypot(player["x"] - bot["x"], player["y"] - bot["y"]))
     dx, dy = target["x"] - bot["x"], target["y"] - bot["y"]
     distance = math.hypot(dx, dy)

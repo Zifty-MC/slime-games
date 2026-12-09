@@ -303,6 +303,63 @@ class PublicRoomTests(unittest.TestCase):
         update_bot(self.room, bot, 10.1)
         self.assertEqual(len(self.room["projectiles"]), 1)
 
+    def test_public_bot_reacts_more_slowly_and_only_dodges_nearby_threats(self):
+        bot = new_player("bot", "Bot", "bubble", (300, 250))
+        bot["bot"] = True
+        bot["attack_ready"] = 100
+        human = self.room["players"]["human"]
+        human["x"], human["y"] = 100, 250
+        self.room["players"] = {"human": human, "bot": bot}
+        self.room["phase"] = "playing"
+        ball = {"x": 100, "y": 250, "dx": 1, "dy": 0, "speed": 300, "owner": "human", "team": None}
+        self.room["projectiles"] = [ball]
+
+        update_bot(self.room, bot, 10)
+        self.assertEqual((bot["dx"], bot["dy"]), (-1, 0))
+        ball["x"] = 180
+        update_bot(self.room, bot, 10.34)
+        self.assertEqual((bot["dx"], bot["dy"]), (-1, 0))
+        update_bot(self.room, bot, 10.36)
+        self.assertEqual(bot["dx"], 0)
+        self.assertEqual(abs(bot["dy"]), 1)
+
+    def test_summoned_minion_keeps_its_existing_reaction_speed(self):
+        bot = new_player("bot", "Minion", "bubble", (300, 250))
+        bot.update({"bot": True, "minion": True, "attack_ready": 100})
+        human = self.room["players"]["human"]
+        human["x"], human["y"] = 100, 250
+        self.room["players"] = {"human": human, "bot": bot}
+        self.room["phase"] = "playing"
+        ball = {"x": 100, "y": 250, "dx": 1, "dy": 0, "speed": 300, "owner": "human", "team": None}
+        self.room["projectiles"] = [ball]
+        update_bot(self.room, bot, 10)
+        self.assertEqual(abs(bot["dy"]), 1)
+        self.room["projectiles"] = []
+        update_bot(self.room, bot, 10.01)
+        self.assertEqual((bot["dx"], bot["dy"]), (-1, 0))
+
+    def test_public_bot_can_be_hit_before_its_next_reaction(self):
+        bot = new_player("bot", "Bot", "bubble", (300, 250))
+        bot.update({"bot": True, "attack_ready": 100})
+        human = self.room["players"]["human"]
+        human["x"], human["y"] = 100, 250
+        self.room["players"] = {"human": human, "bot": bot}
+        self.room["phase"] = "playing"
+        update_bot(self.room, bot, 10)
+        ball = {"x": 150, "y": 250, "dx": 1, "dy": 0, "speed": 300, "owner": "human", "team": None}
+        self.room["projectiles"] = [ball]
+
+        hit = False
+        for tick in range(1, 11):
+            now = 10 + tick / 30
+            update_bot(self.room, bot, now)
+            move_player(self.room, bot, bot["dx"] * 160 / 30, bot["dy"] * 160 / 30, now)
+            ball["x"] += ball["speed"] / 30
+            if math.hypot(bot["x"] - ball["x"], bot["y"] - ball["y"]) <= 30:
+                hit = True
+                break
+        self.assertTrue(hit)
+
     def test_melee_bots_approach_and_use_their_own_attack(self):
         for slime, remaining_hp in (("knight", 91), ("tank", 95), ("zone", 97)):
             with self.subTest(slime=slime):
